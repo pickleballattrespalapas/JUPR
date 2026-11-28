@@ -149,6 +149,24 @@ def test_every_unsafe_fastapi_route_has_an_exact_nonstale_wave_classification() 
     assert actual_overlaps == expected_overlaps
 
 
+@pytest.mark.parametrize("wave,method,path", [
+    ("league-manager", "PUT", "/admin/clubs/tres/interclub/managed/season-1"),
+    ("league-manager", "POST", "/admin/clubs/tres/interclub/managed/season-1/import"),
+    ("league-manager", "POST", "/admin/clubs/tres/interclub/managed/season-1/club-entries/club-1/link"),
+    ("league-manager", "POST", "/admin/clubs/tres/interclub/managed/season-1/meets/meet-1/approve"),
+    ("public-intake-auth", "POST", "/public/interclub-host/read"),
+    ("public-intake-auth", "POST", "/public/interclub-host/write"),
+    ("public-intake-auth", "POST", "/public/interclub-club-entry/read"),
+    ("public-intake-auth", "POST", "/public/interclub-club-entry/save"),
+])
+def test_managed_interclub_preserves_exact_staging_write_boundaries(wave, method, path):
+    assert wave_allows_request("open", method, path)
+    assert wave_allows_request(wave, method, path)
+    assert not wave_allows_request(NO_WRITE_WAVE, method, path)
+    assert not wave_allows_request("communications", method, path)
+    assert not wave_allows_request(wave, method, path + "/extra")
+
+
 def test_get_health_routes_do_not_call_mutating_completion_claim_rpc() -> None:
     source = (ROOT / "services" / "api" / "main.py").read_text(encoding="utf-8")
     health_live_source = source.split('def health_live_sessions()', 1)[1].split(
