@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "profile": "tres-round-robin-hub-2026-10-20",
-  "repository_migration_content_sha256": "6425ee8e15cfb8fd25ccf10ead9ee7dd8680942b5c0b1e7120e3a5ad501690e0",
+  "repository_migration_content_sha256": "defbd91c3f557b37215d92249e609969acdab59661f11060ed5e5a5e9bd9633e",
   "allow_additional_ledger_names": true,
   "allowed_duplicate_ledger_names": [
     "tournament_admin_operations"
@@ -183,7 +183,9 @@
     "complete_matching_partner_reservations",
     "player_public_aliases",
     "tournament_team_open_roster_spots",
-    "reopen_four_player_team_after_withdrawal"
+    "reopen_four_player_team_after_withdrawal",
+    "interclub_organizer_managed",
+    "managed_interclub_club_entries"
   ],
   "required_ledger_names": [
     "add_admin_activity_log",
@@ -250,6 +252,7 @@
     "interclub_meet_signup_gender",
     "interclub_meet_signup_lookup_index",
     "interclub_meet_signup_queues",
+    "interclub_organizer_managed",
     "interclub_participation_rosters",
     "interclub_player_identity_availability",
     "interclub_player_interest_and_availability",
@@ -271,6 +274,7 @@
     "league_roster_rating_integrity",
     "league_weekly_highlights",
     "live_ladder_admin_operations",
+    "managed_interclub_club_entries",
     "manual_partner_canonical_teams",
     "manual_tournament_day_court_assignment",
     "match_exclusion_atomic_recovery",
