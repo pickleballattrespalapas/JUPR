@@ -165,7 +165,7 @@ test("dedicated QA admin switches three clubs and previews website controls", as
       expect((await managed.json()).seasons.every((season: { organizer_club_id: string }) => season.organizer_club_id === club.id)).toBe(true);
       await expect(page.getByRole("heading", { name: "Interclub leagues", exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "Create season", exact: true })).toBeEnabled();
-      await expect(page.getByText("Participating clubs need only a name and roster. No club accounts or invitations.", { exact: true })).toBeVisible();
+      await expect(page.getByText(/give each captain a private registration link/i)).toBeVisible();
       await expect(page.getByRole("heading", { name: "Invitations to your club", exact: true })).toHaveCount(0);
       const invitations = await invitationsResponse;
       expect(invitations.status()).toBe(200);
