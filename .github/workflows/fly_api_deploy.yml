@@ -539,25 +539,17 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           set -euo pipefail
-          curl \
-            --fail \
-            --silent \
-            --show-error \
+          verification_get=(curl --fail --silent --show-error --retry 3 --retry-max-time 120)
+          "${verification_get[@]}" \
             --max-time 20 \
             "$PRODUCTION_FLY_ORIGIN/openapi.json" \
             --output "$RUNNER_TEMP/production-openapi.json"
-          curl \
-            --fail \
-            --silent \
-            --show-error \
+          "${verification_get[@]}" \
             --max-time 20 \
             "$PRODUCTION_API_ORIGIN/health" \
             --output "$RUNNER_TEMP/production-custom-domain-health.json"
-          curl \
-            --fail \
-            --silent \
-            --show-error \
-            --max-time 30 \
+          "${verification_get[@]}" \
+            --max-time 60 \
             "$PRODUCTION_FLY_ORIGIN/clubs/tres-palapas/leaderboards?limit=1" \
             --output "$RUNNER_TEMP/production-public-database-read.json"
           flyctl machines list \

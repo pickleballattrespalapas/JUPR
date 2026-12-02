@@ -1677,6 +1677,18 @@ def test_registration_signing_setup_is_guarded_and_post_deploy_verified() -> Non
     assert workflow.index("python scripts/initialize_registration_edit_secret.py") < workflow.index("Preserve and verify current live production runtime")
 
 
+def test_production_identity_reads_retry_transient_failures() -> None:
+    workflow = (ROOT / ".github/workflows/fly_api_deploy.yml").read_text()
+    reads = workflow.split("      - name: Collect deployed production identity", 1)[1]
+    reads = reads.split("          flyctl machines list", 1)[0]
+    assert "verification_get=(curl --fail --silent --show-error --retry 3 --retry-max-time 120)" in reads
+    assert reads.count('"${verification_get[@]}"') == 3
+    leaderboard_read = reads.rsplit('"${verification_get[@]}"', 1)[1]
+    assert "--max-time 60" in leaderboard_read
+    assert "$PRODUCTION_FLY_ORIGIN/clubs/tres-palapas/leaderboards?limit=1" in leaderboard_read
+    assert "--retry-all-errors" not in reads
+
+
 def test_production_workflow_is_exact_candidate_and_never_creates_or_retargets_app() -> None:
     workflow = (
         ROOT / ".github/workflows/fly_api_deploy.yml"
