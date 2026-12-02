@@ -24,18 +24,20 @@
   text-decoration: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
-.card:first-child:nth-last-child(odd) {
+.cards > .card:first-child:nth-last-child(odd) {
   grid-column: 1 / -1;
 }
 .leagueChampion {
   background: linear-gradient(120deg, #fff8df, #fffdf7);
   border-color: #dbba66;
 }
-.card:hover {
+a.card:hover,
+.medalCard:has(.resultLink:hover) {
   border-color: #a87912;
   box-shadow: 0 3px 12px #78591414;
 }
 .card:focus-visible,
+.medalCard:has(.resultLink:focus-visible),
 .caseLink:focus-visible {
   outline: 3px solid #1d4ed8;
   outline-offset: 3px;
@@ -84,14 +86,33 @@
 .tournamentHighlights {
   margin: 1.5rem 0 2rem;
 }
-.goldCards {
+.medalGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
   gap: 0.75rem;
 }
-.goldCards .card {
+.medalCard {
+  position: relative;
   grid-column: auto;
   align-items: flex-start;
+}
+.medalCard[data-placement="2"] {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #1e293b;
+}
+.medalCard[data-placement="2"] :is(.season, .resultLink) { color: #475569; }
+.medalCard[data-placement="3"] {
+  background: #fff9f4;
+  border-color: #e5c8b0;
+  color: #4a3020;
+}
+.medalCard[data-placement="3"] :is(.season, .resultLink) { color: #80491f; }
+.medalMeta {
+  display: block;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: #545454;
 }
 .division,
 .winners,
@@ -104,7 +125,14 @@
   margin-top: 0.35rem;
   color: #6b5d44;
 }
+.resultLink::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: "";
+}
 .resultLink {
+  text-decoration: none;
   margin-top: 0.6rem;
   font-weight: 700;
   color: #785510;

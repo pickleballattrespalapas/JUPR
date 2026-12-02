@@ -232,6 +232,8 @@ export type PublicTrophy = {
   placement?: number | null;
   context_type?: string | null;
   context_label?: string | null;
+  recipient?: string;
+  division?: string;
   earned_at?: string | null;
   results_href?: string;
   award_key?: string;
@@ -687,13 +689,14 @@ export async function getClubPlayerOptions(
 export async function getClubPlayerProfile(
   clubSlug: string,
   playerId: string,
-  limits: { recent?: number; history?: number; offset?: number; league?: string | null } = {}
+  limits: { recent?: number; history?: number; offset?: number; league?: string | null; trophyDetails?: boolean } = {}
 ): Promise<ApiResult<PlayerProfileResponse>> {
   const params = new URLSearchParams();
   if (limits.recent != null) params.set("recent_limit", String(limits.recent));
   if (limits.history != null) params.set("history_limit", String(limits.history));
   if (limits.offset != null) params.set("history_offset", String(limits.offset));
   if (limits.league) params.set("history_league", limits.league);
+  if (limits.trophyDetails) params.set("trophy_details", "true");
   const query = params.toString();
   return fetchJson<PlayerProfileResponse>(`/clubs/${clubSlug}/players/${playerId}${query ? `?${query}` : ""}`);
 }

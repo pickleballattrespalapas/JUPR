@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from jupr_app.data.paged_reads import read_all_rows
 
@@ -122,7 +123,8 @@ def build_public_tournament_index(
 def _player_name(row: dict[str, Any] | None) -> str:
     row = row or {}
     return _text(
-        row.get("display_name")
+        row.get("public_alias")
+        or row.get("display_name")
         or row.get("name")
         or " ".join(
             part
@@ -274,6 +276,95 @@ def _public_standings(
     ]
 
 
+def _standard_draw_is_public(draw: dict[str, Any], event: dict[str, Any] | None) -> bool:
+    return bool(event) and (
+        str(draw.get("draw_kind") or "").upper() != "TEAM_PARENT"
+        and str(event.get("competition_format") or "STANDARD").upper() != "FOUR_PLAYER_TEAM"
+        and str(draw.get("status") or "").strip().upper() not in {"CANCELLED", "CANCELED", "ARCHIVED", "DISABLED"}
+    )
+
+
+def _draw_division(draw: dict[str, Any], events: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    event = events[str(draw["event_option_id"])]
+    source_ids = draw_source_event_option_ids(draw)
+    source_names = [
+        _text(source.get("division_name") or source.get("label") or "Division")
+        for source_id in source_ids if (source := events.get(source_id))
+    ]
+    division = event.get("division_name") or event.get("label") or "Division"
+    if len(source_ids) > 1:
+        division = draw.get("name") or " / ".join(source_names) or "Combined divisions"
+    return {
+        "event_family_label": _text(event.get("event_family_label") or "Event"),
+        "division_name": _text(division),
+        "source_division_names": source_names,
+    }
+
+
+def medal_division_label(draw):
+    family = str(draw.get("event_family_label") or "").strip()
+    division = str(draw.get("division_name") or "").strip()
+    if family and division and family.casefold() != division.casefold():
+        return f"{family} · {division}"
+    return division or family or draw.get("name") or "Tournament podium"
+
+
+def public_draw_results_href(slug: str, tournament_id: str, draw_key: str, *, view: str) -> str:
+    query = {"tournament_id": tournament_id, "view": view}
+    if view == "past":
+        query["tab"] = "completed"
+    query["draw"] = draw_key
+    return f"/clubs/{quote(slug, safe='')}/tournament-results?{urlencode(query)}"
+
+
+def player_podium_finishes(db, *, club_id: str, slug: str, tournament_id: str, player_id: int | str) -> list[dict]:
+    """Resolve the player's official podiums without rebuilding brackets or standings."""
+    tournament, _, _, events = get_public_tournament_bundle(db, club_id=club_id, tournament_id=tournament_id)
+    if not tournament:
+        return []
+    teams = read_all_rows(lambda: db.table("tournament_teams")
+                          .select("id,draw_id,event_option_id,team_number,player1_id,player2_id")
+                          .eq("tournament_id", tournament_id)
+                          .or_(f"player1_id.eq.{int(player_id)},player2_id.eq.{int(player_id)}"))
+    if not teams:
+        return []
+    teams_by_id = {str(team["id"]): team for team in teams}
+    podiums = read_all_rows(lambda: db.table("tournament_podium").select("id,placement,team_id,draw_id")
+                            .eq("tournament_id", tournament_id).in_("team_id", list(teams_by_id)))
+    if not podiums:
+        return []
+    draw_ids = {row["draw_id"] for row in podiums if row.get("draw_id")}
+    draws = read_all_rows(lambda: db.table("tournament_event_draws")
+                          .select("id,name,event_option_id,source_event_option_ids,draw_kind,status")
+                          .eq("tournament_id", tournament_id).in_("id", sorted(draw_ids))) if draw_ids else []
+    events_by_id = {str(event["id"]): event for event in events}
+    draws_by_id = {str(draw["id"]): draw for draw in draws
+                   if _standard_draw_is_public(draw, events_by_id.get(str(draw.get("event_option_id"))))}
+    player_ids = {team[slot] for team in teams for slot in ("player1_id", "player2_id") if team.get(slot)}
+    players = read_all_rows(lambda: db.table("players").select("id,name,public_alias")
+                            .eq("club_id", club_id).in_("id", sorted(player_ids)))
+    players_by_id = {str(player["id"]): player for player in players}
+    view = "past" if str(tournament.get("status") or "").upper() == "COMPLETED" else "current"
+    finishes = []
+    for podium in podiums:
+        team = teams_by_id[str(podium["team_id"])]
+        draw_id = str(podium.get("draw_id") or "")
+        draw = draws_by_id.get(draw_id)
+        if draw_id and (not draw or draw_id != str(team.get("draw_id") or "")):
+            continue
+        details = {"context_label": _text(tournament.get("name") or "Tournament"),
+                   "recipient": _team_name(team, players_by_id)}
+        if draw:
+            details["division"] = medal_division_label(_draw_division(draw, events_by_id))
+            draw_key = build_public_tournament_reference(tournament_id=tournament_id, namespace="standard-draw", source_id=draw_id)
+            details["results_href"] = public_draw_results_href(slug, tournament_id, draw_key, view=view)
+        finishes.append({
+            "placement": _integer(podium.get("placement")), "draw_id": draw_id, "team_id": str(team["id"]),
+            "event_option_ids": draw_source_event_option_ids(draw or team), "details": details,
+        })
+    return finishes
+
+
 def build_public_tournament_results(
     supabase: Any,
     *,
@@ -291,23 +382,8 @@ def build_public_tournament_results(
     event_by_id = {str(row.get("id") or ""): row for row in events}
     day_by_id = {str(row.get("id") or ""): row for row in days}
     draws = [
-        row
-        for row in _rows(
-            supabase,
-            "tournament_event_draws",
-            filters=(("tournament_id", str(tournament_id)),),
-        )
-        if str(row.get("event_option_id") or "") in event_by_id
-        and str(row.get("draw_kind") or "").upper() != "TEAM_PARENT"
-        and str(
-            event_by_id.get(str(row.get("event_option_id") or ""), {}).get(
-                "competition_format"
-            )
-            or "STANDARD"
-        ).upper()
-        != "FOUR_PLAYER_TEAM"
-        and str(row.get("status") or "").strip().upper()
-        not in {"CANCELLED", "CANCELED", "ARCHIVED", "DISABLED"}
+        row for row in _rows(supabase, "tournament_event_draws", filters=(("tournament_id", str(tournament_id)),))
+        if _standard_draw_is_public(row, event_by_id.get(str(row.get("event_option_id") or "")))
     ]
     teams = _rows(
         supabase,
@@ -497,13 +573,6 @@ def build_public_tournament_results(
             )
         ]
         event = event_by_id.get(str(draw.get("event_option_id") or "")) or {}
-        source_event_ids = draw_source_event_option_ids(draw)
-        combined_divisions = len(source_event_ids) > 1
-        source_division_names = [
-            _text(source.get("division_name") or source.get("label") or "Division")
-            for event_id in source_event_ids
-            if (source := event_by_id.get(event_id))
-        ]
         registration_day_id = str(draw.get("registration_day_id") or "")
         scheduled_day_ids = [
             str(value)
@@ -523,11 +592,7 @@ def build_public_tournament_results(
                 ),
                 "name": _text(draw.get("name") or "Tournament draw"),
                 "state": draw_state,
-                "event_family_label": _text(event.get("event_family_label") or "Event"),
-                "division_name": _text(
-                    draw.get("name") or " / ".join(source_division_names) or "Combined divisions"
-                ) if combined_divisions else _text(event.get("division_name") or event.get("label") or "Division"),
-                "source_division_names": source_division_names,
+                **_draw_division(draw, event_by_id),
                 "event_type": _text(event.get("event_type"), limit=40),
                 "scheduled_days": [
                     {

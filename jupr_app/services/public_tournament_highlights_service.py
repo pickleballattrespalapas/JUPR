@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from calendar import monthrange
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 from jupr_app.domain.tournament_registration_repo import get_public_tournament_bundle
-from jupr_app.services.public_tournament_results_service import build_public_tournament_results
+from jupr_app.services.public_tournament_results_service import (
+    build_public_tournament_results, medal_division_label, public_draw_results_href,
+)
 from jupr_app.services.public_tournament_team_service import build_public_team_tournament_results
 
 
@@ -35,14 +37,6 @@ def _rows(query):
             raise RuntimeError("Tournament highlights could not load a complete result set.")
         seen.update(ids)
         rows.extend(page)
-
-
-def _division(draw):
-    family = str(draw.get("event_family_label") or "").strip()
-    division = str(draw.get("division_name") or "").strip()
-    if family and division and family.casefold() != division.casefold():
-        return f"{family} · {division}"
-    return division or family or draw.get("name") or "Tournament gold"
 
 
 def public_tournament_gold_highlights(db, *, club_id, slug, now=None):
@@ -78,15 +72,12 @@ def public_tournament_gold_highlights(db, *, club_id, slug, now=None):
         for draw in result.get("draws", []):
             if draw.get("state") != "COMPLETE":
                 continue
-            href = prefix + "/tournament-results?" + urlencode({
-                "tournament_id": tournament_id, "view": "past", "tab": "completed",
-                "draw": draw["public_draw_key"],
-            })
+            href = public_draw_results_href(slug, tournament_id, draw["public_draw_key"], view="past")
             for index, podium in enumerate(draw.get("podium", [])):
                 if podium.get("placement") == 1:
                     highlights.append({
                         **common, "id": f"{tournament_id}:{draw['public_draw_key']}:{index}",
-                        "division": _division(draw), "recipient": podium["team_name"],
+                        "division": medal_division_label(draw), "recipient": podium["team_name"],
                         "players": [], "results_href": href,
                     })
 
@@ -110,7 +101,7 @@ def public_tournament_gold_highlights(db, *, club_id, slug, now=None):
                 team_id = str(podium["team_id"])
                 highlights.append({
                     **common, "id": f"{tournament_id}:{draw['id']}:{team_id}",
-                    "division": _division(result["draw"]), "recipient": podium["team_name"],
+                    "division": medal_division_label(result["draw"]), "recipient": podium["team_name"],
                     "players": [member["display_name"] for member in teams.get(team_id, {}).get("members", [])],
                     "results_href": f"{prefix}/tournament-team-results/{quote(tournament_id, safe='')}/{quote(str(draw['id']), safe='')}",
                 })

@@ -1,4 +1,7 @@
 
+import { publicLeagueResultsHref } from "@/components/PublicLeagueNav";
+import MedalCard from "@/components/MedalCard";
+import medalStyles from "@/components/ClubChampionshipHighlights.module.css";
 import PublicControls from "@/components/PublicControls";
 import { Display } from "@/components/ClubDisplay";
 import Link from "@/components/PublicClubLink";
@@ -35,7 +38,7 @@ const leagueTrophyBadges = new Set([
 ]);
 
 // Cached or older API responses must obey the same Trophy Case display rule.
-function isTrophyCaseAward(trophy: PublicTrophy): boolean {
+function isTrophyCaseAward(trophy: PublicTrophy): trophy is PublicTrophy & { placement: 1 | 2 | 3 } {
   if (typeof trophy.placement !== "number" || !Number.isInteger(trophy.placement) || trophy.placement < 1 || trophy.placement > 3) return false;
   const context = (trophy.context_type || "").trim().toLowerCase();
   const badge = trophy.badge_id.trim().toLowerCase();
@@ -179,7 +182,7 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
   const historyView = normalizeHistory(firstParam(searchParams, "history"));
   const requestedPage = Number(firstParam(searchParams, "page") || 1);
   const historyPage = historyView === "all" && Number.isSafeInteger(requestedPage) && requestedPage > 0 && Number.isSafeInteger(requestedPage * HISTORY_PAGE_SIZE) ? requestedPage : 1;
-  const { data, error } = await getClubPlayerProfile(clubSlug, playerId, { recent: 12, history: HISTORY_PAGE_SIZE, offset: (historyPage - 1) * HISTORY_PAGE_SIZE, league: selectedLeague });
+  const { data, error } = await getClubPlayerProfile(clubSlug, playerId, { recent: 12, history: HISTORY_PAGE_SIZE, offset: (historyPage - 1) * HISTORY_PAGE_SIZE, league: selectedLeague, trophyDetails: section === "trophies" });
   const player = data?.player;
 
   if (error || !player || !data) {
@@ -358,7 +361,22 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>Trophy case</h2>
             <p style={{ color: "#475569" }}>Top-three tournament podiums and end-of-league awards.</p>
-            {trophies.length === 0 ? <p style={{ color: "#475569" }}>No top-three tournament or end-of-league awards yet.</p> : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "0.75rem" }}>{trophies.map((trophy, index) => <div key={`${trophy.badge_id}-${trophy.earned_at ?? index}`} data-testid="player-trophy" style={{ border: "1px solid #f59e0b", borderRadius: "12px", padding: "0.85rem", background: "#fffbeb" }}><strong>🏆 {trophy.title}</strong><p style={{ margin: "0.35rem 0" }}>{`Place #${trophy.placement}`}{trophy.context_label ? ` · ${trophy.context_label}` : ""}</p><small>{formatDate(trophy.earned_at)}</small>{trophy.results_href ? <p style={{ marginBottom: 0 }}><Link href={trophy.results_href}>{trophy.results_href.includes("final-results") ? "View final season results" : "View league results"}</Link></p> : null}</div>)}</div>}
+            {trophies.length === 0 ? <p style={{ color: "#475569" }}>No top-three tournament or end-of-league awards yet.</p> : (
+              <div className={medalStyles.medalGrid}>
+                {trophies.map((trophy, index) => {
+                  const context = (trophy.context_type || "").trim().toLowerCase();
+                  const tournament = tournamentTrophyContexts.has(context);
+                  const leagueName = leagueTrophyContexts.has(context) && leagueRatings.some(row => row.league_name === trophy.context_label) ? trophy.context_label : null;
+                  const href = trophy.results_href || (leagueName ? publicLeagueResultsHref(clubSlug, leagueName, "overall") : undefined);
+                  return <MedalCard key={`${trophy.badge_id}-${trophy.earned_at}-${index}`} profile
+                    placement={trophy.placement} context={trophy.context_label}
+                    title={tournament ? trophy.recipient || data.identity.display_name : trophy.title}
+                    division={tournament ? trophy.division || trophy.title : undefined}
+                    awardDate={trophy.earned_at} resultsHref={href}
+                    linkLabel={tournament ? "View full results" : href?.includes("final-results") ? "View final season results" : "View league results"} />;
+                })}
+              </div>
+            )}
           </article>
         </section>
       ) : null}</Display>

@@ -90,11 +90,30 @@ def test_player_profile_contract_exposes_parity_sections_and_forwards_limits(cli
     response = client.get("/clubs/tres-palapas/players/1?recent_limit=7&history_limit=80&history_offset=80&history_league=Fall+2025")
 
     assert response.status_code == 200
-    assert captured == {"club_id": "club-1", "player_id": "1", "recent_match_limit": 7, "history_limit": 80, "history_offset": 80, "history_league": "Fall 2025"}
+    assert captured == {"club_id": "club-1", "player_id": "1", "recent_match_limit": 7, "history_limit": 80, "history_offset": 80, "history_league": "Fall 2025", "trophy_club_slug": None}
     payload = response.json()
     for field in ("identity", "verified_updates", "rating_summary", "rating_breakdowns", "rating_history", "awards", "relationships", "social", "match_history"):
         assert field in payload
     assert payload["identity"]["display_name"] == "Public Alias"
+
+
+@pytest.mark.parametrize("visibility,display,expected", [
+    ({}, {}, "tres-palapas"),
+    ({"tournaments": "private"}, {}, None),
+    ({"players": "private"}, {}, None),
+    ({}, {"profile_trophies": False}, None),
+])
+def test_profile_tournament_details_follow_published_settings(client, monkeypatch, visibility, display, expected):
+    monkeypatch.setattr("services.api.club_site_routes.published_shell", lambda *_: {
+        "club_id": "club-1", "slug": "tres-palapas", "document": {"page_visibility": visibility, "display": display},
+    })
+    seen = []
+    def profile(_db, **kwargs):
+        seen.append(kwargs["trophy_club_slug"])
+        return {"awards": {"trophies": []}}
+    monkeypatch.setattr("services.api.main.get_public_player_profile", profile)
+    assert client.get("/clubs/tres-palapas/players/1?trophy_details=true").status_code == 200
+    assert seen == [expected]
 
 
 def test_unknown_player_is_a_stable_404(client, monkeypatch):
