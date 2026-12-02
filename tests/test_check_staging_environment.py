@@ -126,6 +126,19 @@ def test_secret_values_are_not_printed(monkeypatch, capsys):
     assert "user:pass" not in out
 
 
+@pytest.mark.parametrize(("path", "expected_timeout"), [
+    ("/clubs/tres-palapas/leaderboards", 60),
+    ("/health", 10),
+])
+def test_staging_read_timeout_preserves_http_errors(monkeypatch, path, expected_timeout):
+    def unavailable(req, *, timeout):
+        assert timeout == expected_timeout
+        raise cse.error.HTTPError(req.full_url, 503, "Service Unavailable", None, None)
+
+    monkeypatch.setattr(cse.request, "urlopen", unavailable)
+    assert cse._http_get_json("https://juprleagues-api-staging.fly.dev" + path) == (503, None, "HTTP 503")
+
+
 def test_mocked_supabase_table_checks(monkeypatch):
     monkeypatch.setenv("JUPR_ENV", "staging")
     monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
