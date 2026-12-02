@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from jupr_app.data.paged_reads import DataReadUnavailable
@@ -245,6 +246,76 @@ def test_trophy_case_uses_league_award_rank_and_hides_retired_progression():
     assert result["badges"] == []
     assert result["badge_award_count"] == 0
     assert len(supabase.rows_by_table["player_badges"]) == 8  # Display filtering preserves the earned records.
+
+
+def test_tournament_trophy_cards_match_the_players_published_draws_and_public_names(monkeypatch):
+    from jupr_app.services import public_tournament_results_service
+    from jupr_app.services.public_tournament_results_service import build_public_tournament_results
+    from tests.test_public_tournament_results_service import _results_storage
+
+    db = FakeSupabase()
+    tables = db.rows_by_table
+    source = _results_storage()
+    for name in ("tournaments", "tournament_registration_settings", "tournament_registration_days",
+                 "tournament_event_options", "tournament_event_draws", "tournament_games", "tournament_teams", "tournament_podium"):
+        tables[name] = source[name]
+    source["tournaments"][0].update(status="COMPLETED")
+    tables["tournament_lifecycle_receipts"] = [{"id": "close", "tournament_id": "t1", "action": "complete"}]
+    # Singles gold, mixed silver as player two, and an unrelated team's medal in the same tournament.
+    source["tournament_event_options"][0].update(event_family_label="Men's Singles", division_name="Open")
+    source["tournament_teams"][0]["player1_id"] = 1
+    source["tournament_teams"][1]["player1_id"] = 4
+    source["tournament_event_options"].append({**source["tournament_event_options"][0], "id": "mixed",
+                                                "event_family_label": "Mixed Doubles", "division_name": "4.0 Under 60"})
+    source["tournament_event_draws"].append({**source["tournament_event_draws"][0], "id": "mixed-draw", "event_option_id": "mixed"})
+    source["tournament_teams"].append({"id": "pair", "tournament_id": "t1", "draw_id": "mixed-draw", "team_number": 1, "player1_id": 2, "player2_id": 1})
+    source["tournament_podium"].append({"id": "silver", "tournament_id": "t1", "draw_id": "mixed-draw", "team_id": "pair", "placement": 2})
+    tables["players"][1]["public_alias"] = "Public Partner"
+    base = {"club_id": "club-1", "player_id": 1, "context_type": "tournament", "earned_at": "2026-01-05",
+            "value_json": {"tournament_name": "Recorded tournament name"}}
+    tables["player_badges"] = [
+        {**base, "id": 1, "badge_id": "tournament_champion", "context_id": "t1:draw:draw-private-id:podium:1"},
+        {**base, "id": 2, "badge_id": "tournament_runner_up", "context_id": "t1:podium:2",
+         "value_json": '{"tournament_name":"Recorded tournament name","team_id":"pair"}'},
+        {**base, "id": 3, "badge_id": "podium", "context_id": "t1:podium:2",
+         "value_json": {"tournament_id": "t1", "team_id": "team-private-b"}},
+    ]
+    loaded = []
+    original = public_tournament_results_service.player_podium_finishes
+    def tracked(db, **scope):
+        loaded.append(scope["tournament_id"])
+        return original(db, **scope)
+    monkeypatch.setattr(public_tournament_results_service, "player_podium_finishes", tracked)
+    def trophies(**kwargs):
+        profile = get_public_player_profile(db, club_id="club-1", player_id=1, **kwargs)
+        return {row["badge_id"]: row for row in profile["awards"]["trophies"]}
+
+    assert all("recipient" not in row for row in trophies().values())
+    assert loaded == []
+    cards = trophies(trophy_club_slug="club one")
+    assert loaded == ["t1"]
+    gold, silver = cards["tournament_champion"], cards["tournament_runner_up"]
+    assert gold["recipient"] == "Alex" and gold["division"] == "Men's Singles · Open"
+    assert silver["recipient"] == "Public Partner / Alex" and silver["division"] == "Mixed Doubles · 4.0 Under 60"
+    assert gold["context_label"] == silver["context_label"] == "Tres Palapas Open"
+    assert gold["earned_at"] == silver["earned_at"] == "2026-01-05"
+    assert "recipient" not in cards["podium"] and "results_href" not in cards["podium"]
+    draws = build_public_tournament_results(db, club_id="club-1", tournament_id="t1")["draws"]
+    for card, division in ((gold, "Open"), (silver, "4.0 Under 60")):
+        draw = next(draw for draw in draws if draw["division_name"] == division)
+        link = urlsplit(card["results_href"])
+        assert link.path == "/clubs/club%20one/tournament-results"
+        assert parse_qs(link.query) == {"tournament_id": ["t1"], "view": ["past"], "tab": ["completed"], "draw": [draw["public_draw_key"]]}
+        assert card["recipient"] in [podium["team_name"] for podium in draw["podium"]]
+
+    # A tournament-wide legacy award cannot choose between two different silvers for this player.
+    source["tournament_teams"][1]["player1_id"] = 1
+    tables["player_badges"][1]["value_json"] = {"tournament_name": "Recorded tournament name"}
+    assert "results_href" not in trophies(trophy_club_slug="club one")["tournament_runner_up"]
+    source["tournaments"][0]["status"] = "ARCHIVED"
+    historical = trophies(trophy_club_slug="club one")
+    assert historical["tournament_champion"]["context_label"] == "Recorded tournament name"
+    assert all("results_href" not in row and "recipient" not in row for row in historical.values())
 
 
 @pytest.mark.parametrize("badge_id,context_type,evidence,expected", [
