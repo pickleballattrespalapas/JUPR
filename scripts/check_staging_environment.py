@@ -359,7 +359,9 @@ def _check_supabase_objects(summary: dict[str, Any], require_supabase: bool) -> 
 def _http_get_json(url: str) -> tuple[int, Any, str | None]:
     try:
         req = request.Request(url, method="GET", headers={"Accept": "application/json"})
-        with request.urlopen(req, timeout=10) as resp:
+        # A cold leaderboard builds the club-wide standings before returning.
+        timeout = 60 if parse.urlsplit(url).path.endswith("/leaderboards") else 10
+        with request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8")
             return resp.status, json.loads(body), None
     except error.HTTPError as exc:
