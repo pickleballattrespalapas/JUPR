@@ -21,6 +21,9 @@ const imports = {
   "@/lib/publicMatchLabels": { publicSocialEventTypeLabel: value => value },
   "@/components/ClubDisplay": { Display: ({ children }) => children },
   "@/components/PublicClubLink": { __esModule: true, default: props => React.createElement("a", props) },
+  "@/components/PublicLeagueNav": {},
+  "@/components/MedalCard": { __esModule: true, default: () => null },
+  "@/components/ClubChampionshipHighlights.module.css": {},
   "@/components/PublicPlayerSearch": { __esModule: true, default: () => null },
 };
 function compile(file) {
