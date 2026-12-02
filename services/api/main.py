@@ -1297,10 +1297,24 @@ def get_club_player_profile(
     history_limit: int = Query(default=500, ge=12, le=500),
     history_offset: int = Query(default=0, ge=0),
     history_league: str | None = Query(default=None, max_length=120),
+    trophy_details: bool = False,
 ) -> dict[str, Any]:
     club = get_club(club_slug)
     club_id = str(club.get("id") or club.get("club_id") or club_slug)
     supabase = get_supabase_client()
+    trophy_slug = None
+    if trophy_details:
+        from services.api.club_site_routes import published_shell
+        try:
+            site = published_shell(supabase, str(club.get("slug") or club_slug))
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+        else:
+            visibility = site["document"]["page_visibility"]
+            if (site["club_id"] == club_id and site["document"]["display"].get("profile_trophies", True)
+                    and all(visibility.get(section) != "private" for section in ("players", "tournaments"))):
+                trophy_slug = site["slug"]
     try:
         profile = get_public_player_profile(
             supabase,
@@ -1310,6 +1324,7 @@ def get_club_player_profile(
             history_limit=history_limit,
             history_offset=history_offset,
             history_league=history_league,
+            trophy_club_slug=trophy_slug,
         )
     except DataReadUnavailable as exc:
         raise HTTPException(status_code=503, detail="Player profile is temporarily unavailable.") from exc

@@ -11,9 +11,11 @@ from jupr_app.domain.player_search import matches_player_search
 from jupr_app.domain.gamification.presentation import badge_category, badge_requirement, category_sort_key
 
 import json
+import logging
 import re
 from collections import defaultdict
 from datetime import date, datetime
+from functools import cache
 from typing import Any
 
 from jupr_app.services.public_league_visibility import league_is_public
@@ -524,7 +526,36 @@ def _is_formal_trophy(row: dict[str, Any], badge_id: str) -> bool:
     return (is_tournament_podium or is_league_end_award) and _placement_from_award(row) in {1, 2, 3}
 
 
-def _public_awards(supabase: Any, *, club_id: str, player_id: int | str) -> dict[str, Any]:
+def _tournament_medal_details(row, placement, finishes_for):
+    evidence = _json_object(row.get("value_json"))
+    context = re.fullmatch(r"([^:]+)(?::draw:([^:]+))?:podium:[123]", str(row.get("context_id") or ""), re.I)
+    tournament_id = evidence.get("tournament_id") or (context and context[1])
+    if not tournament_id:
+        return {}
+    draw_id = evidence.get("draw_id") or (context and context[2])
+    team_id = evidence.get("team_id")
+    event_id = evidence.get("event_option_id")
+    matches = [finish for finish in finishes_for(str(tournament_id))
+               if finish["placement"] == placement
+               and (not draw_id or finish["draw_id"] == str(draw_id))
+               and (not team_id or finish["team_id"] == str(team_id))
+               and (not event_id or str(event_id) in finish["event_option_ids"])]
+    # A tournament-wide legacy award may match the same place in two divisions.
+    return matches[0]["details"] if len(matches) == 1 else {}
+
+
+def _public_awards(supabase: Any, *, club_id: str, player_id: int | str, trophy_club_slug: str | None = None) -> dict[str, Any]:
+    @cache
+    def finishes_for(tournament_id: str) -> list[dict]:
+        from jupr_app.services.public_tournament_results_service import player_podium_finishes
+        try:
+            return player_podium_finishes(supabase, club_id=club_id, player_id=player_id,
+                                          tournament_id=tournament_id, slug=trophy_club_slug)
+        except Exception:
+            # Optional historical enrichment must not hide the player's earned awards.
+            logging.getLogger(__name__).warning("Tournament trophy details unavailable for %s", tournament_id, exc_info=True)
+            return []
+
     player_badges = _fetch_player_badges(supabase, club_id=club_id, player_id=player_id)
     definitions = _fetch_badge_definitions(supabase)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -568,14 +599,19 @@ def _public_awards(supabase: Any, *, club_id: str, player_id: int | str) -> dict
                 }
             )
         for row in trophy_rows:
+            placement = _placement_from_award(row)
+            details = {}
+            if trophy_club_slug and str(row.get("context_type") or "").strip().casefold() in _TOURNAMENT_TROPHY_CONTEXTS:
+                details = _tournament_medal_details(row, placement, finishes_for)
             trophies.append(
                 {
                     "badge_id": badge_id,
                     "title": badge_name,
-                    "placement": _placement_from_award(row),
+                    "placement": placement,
                     "context_type": _plain_text(row.get("context_type"), limit=80),
                     "context_label": _award_context_label(row),
                     "earned_at": _json_safe(row.get("earned_at")),
+                    **details,
                 }
             )
 
@@ -1000,6 +1036,7 @@ def get_public_player_profile(
     history_limit: int = PUBLIC_PROFILE_HISTORY_LIMIT,
     history_offset: int = 0,
     history_league: str | None = None,
+    trophy_club_slug: str | None = None,
 ) -> dict[str, Any] | None:
     cid = str(club_id).strip()
     row = _fetch_player(supabase, cid, player_id)
@@ -1054,7 +1091,7 @@ def get_public_player_profile(
         "rating_breakdowns": rating["formats"],
         "rating_history": rating["history"],
         "league_ratings": league_ratings,
-        "awards": _public_awards(supabase, club_id=cid, player_id=player_id),
+        "awards": _public_awards(supabase, club_id=cid, player_id=player_id, trophy_club_slug=trophy_club_slug),
         "relationships": _relationship_rows(matches, player_id=player_id, name_by_id=name_by_id),
         "social": _social_projection(supabase, club_id=cid, player_id=player_id),
         "recent_matches": filtered_matches[:safe_recent_limit],

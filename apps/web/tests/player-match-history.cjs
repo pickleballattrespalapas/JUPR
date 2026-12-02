@@ -16,9 +16,15 @@ function compile(file, imports) {
 
 let requested, history, matches;
 let awards = { trophies: [], badge_award_count: 0 };
+const clubLink = { __esModule: true, default: ({ prefetch, ...props }) => React.createElement("a", props) };
+const medalCard = compile("components/MedalCard.tsx", { "./PublicClubLink": clubLink, "./ClubChampionshipHighlights.module.css": {} });
+const leagueNav = compile("components/PublicLeagueNav.tsx", { "@/components/PublicClubLink": clubLink, "./PublicLeagueNav.module.css": {} });
 const page = compile("app/clubs/[clubSlug]/players/[playerId]/page.tsx", {
   "@/components/ClubDisplay": { Display: ({ children }) => children },
-  "@/components/PublicClubLink": { __esModule: true, default: props => React.createElement("a", props) },
+  "@/components/PublicClubLink": clubLink,
+  "@/components/MedalCard": medalCard,
+  "@/components/PublicLeagueNav": leagueNav,
+  "@/components/ClubChampionshipHighlights.module.css": {},
   "@/lib/badgeApi": { publicBadgeRarityLabel: value => value },
   "@/lib/publicMatchLabels": { publicSocialEventTypeLabel: value => value },
   "@/lib/api": { getClubPlayerProfile: async (club, player, filters) => {
@@ -27,7 +33,7 @@ const page = compile("app/clubs/[clubSlug]/players/[playerId]/page.tsx", {
       player: { id: 159, name: "Returning Player", wins: 24, losses: 17 },
       identity: { display_name: "Returning Player" },
       verified_updates: { status: "available", can_request: true },
-      league_ratings: [], rating_summary: { starting_rating_jupr: 3.0, highest_rating_jupr: 4.0, lowest_rating_jupr: 2.9 }, rating_history: [], rating_breakdowns: [], awards, social: {},
+      league_ratings: [{ league_name: "Summer League" }], rating_summary: { starting_rating_jupr: 3.0, highest_rating_jupr: 4.0, lowest_rating_jupr: 2.9 }, rating_history: [], rating_breakdowns: [], awards, social: {},
       recent_matches: matches.slice(0, 12), match_history: matches, history
     }};
   }}
@@ -55,7 +61,7 @@ function link(html, testId) {
 
   fixture(105, 0, 50);
   html = await render({ league: "Fall 2025" });
-  assert.deepEqual(requested, { recent: 12, history: 50, offset: 0, league: "Fall 2025" });
+  assert.deepEqual(requested, { recent: 12, history: 50, offset: 0, league: "Fall 2025", trophyDetails: false });
   let older = link(html, "player-history-older");
   assert.equal(older.searchParams.get("page"), "2");
   assert.equal(older.searchParams.get("league"), "Fall 2025");
@@ -94,10 +100,14 @@ function link(html, testId) {
     trophy("tournament_champion", 1, "tournament", "Tournament gold"),
     trophy("tournament_runner_up", 2, "tournament_award", "Tournament silver"),
     trophy("tournament_third_place", 3, "tournament_podium", "Tournament bronze"),
-    trophy("league_champion", 1, "league_end", "League champion"),
+    trophy("league_champion", 1, "league_end", "League champion", { context_label: "Summer League" }),
     trophy("top_performer_most_wins", 2, "league", "League award silver"),
     trophy("award-uuid", 1, "interclub", "Interclub champion", { award_key: "division_champion" }),
   ];
+  qualifying.push(trophy("tournament_runner_up", 2, "tournament", "Tournament Runner-Up", {
+    context_label: "Baja Classic 2026", recipient: "Returning Player / Partner Alias", division: "Mixed Doubles · Open",
+    earned_at: "2026-11-23T02:00:00Z", results_href: "/clubs/tres-palapas/tournament-results?tournament_id=cup&view=past&tab=completed&draw=silver",
+  }));
   const excluded = [
     trophy("mountain_climber", 27, "league", "Excluded climb 27"),
     trophy("mountain_climber", 1, "league", "Excluded climb 1"),
@@ -110,8 +120,20 @@ function link(html, testId) {
   awards = { trophies: [...qualifying, ...excluded], trophy_count: 99, badge_award_count: 40, prestige_total: 900, badges: [{ badge_id: "old", name: "Old participation badge" }] };
   html = await render({ section: "trophies" });
   assert.equal((html.match(/data-testid="player-trophy"/g) || []).length, qualifying.length);
-  assert.match(html, /Major honors<\/strong><div[^>]*>6<\/div>/, "Summary counts only visible qualifying honors, even with an old API count");
-  for (const award of qualifying) assert.ok(html.includes(award.title));
+  assert.match(html, /Major honors<\/strong><div[^>]*>7<\/div>/, "Summary counts only visible qualifying honors, even with an old API count");
+  assert.equal(requested.trophyDetails, true);
+  for (const award of qualifying.filter(row => !row.recipient)) assert.ok(html.includes(award.title));
+  const silver = html.match(/<article[^>]*data-placement="2"[^>]*><span[^>]*>🥈<\/span><div[^>]*><span[^>]*>Baja Classic 2026[\s\S]+?<\/article>/)?.[0];
+  assert.ok(silver, "The podium recipient gets a silver medal card");
+  assert.match(silver, /Returning Player \/ Partner Alias<\/h3>/);
+  assert.match(silver, /Mixed Doubles · Open/);
+  assert.match(silver, /Silver · <time[^>]*>Nov 23, 2026/);
+  assert.match(silver, /tournament_id=cup&amp;view=past&amp;tab=completed&amp;draw=silver/);
+  assert.match(silver, /View full results/);
+  assert.ok(html.includes("/clubs/tres-palapas/leagues/Summer%20League/standings"));
+  assert.match(html, /🥇/);
+  assert.match(html, /🥉/);
+  assert.equal((html.match(/View full results <span/g) || []).length, 1, "Only a verified tournament destination gets a link");
   assert.doesNotMatch(html, /Excluded|Place #66|Place #27/);
   assert.equal(awards.trophies.length, qualifying.length + excluded.length, "Presentation filtering never changes stored/API awards");
   for (const section of ["overview", "badges", "ratings", "matches"]) {
@@ -132,7 +154,10 @@ function link(html, testId) {
   let apiUrl;
   global.fetch = async url => { apiUrl = new URL(url); return { ok: true, json: async () => ({}) }; };
   await api.getClubPlayerProfile("tres-palapas", "159", { recent: 12, history: 50, offset: 100, league: "Fall 2025 & Friends" });
+  assert.equal(apiUrl.searchParams.has("trophy_details"), false);
   assert.equal(apiUrl.searchParams.get("history_offset"), "100");
   assert.equal(apiUrl.searchParams.get("history_league"), "Fall 2025 & Friends");
+  await api.getClubPlayerProfile("tres-palapas", "159", { trophyDetails: true });
+  assert.equal(apiUrl.searchParams.get("trophy_details"), "true");
   console.log("PASS player history, navigation, API queries, and top-three trophy rendering with legacy award payloads.");
 })().catch(error => { console.error(error); process.exitCode = 1; });
