@@ -47,6 +47,18 @@ await assert.rejects(()=>confirm([input(raw)]),/STARTING_REVIEW_CONFLICT/,'stale
 raw=(await preview()).players[0];
 await confirm([input(raw,1300)],'doubles');
 assert.equal((await db.query('select count(*) n from player_starting_rating_reviews')).rows[0].n,1,'unchanged confirmation updates the same record');
+const confirmed=(await preview()).players[0];
+const revised=await confirm([input(confirmed,1440)]);
+assert.equal(revised.players[0].player.starting_rating,1440,'staff can revise an already confirmed pre-play estimate');
+assert.equal(revised.players[0].player.rating,1440);
+assert.equal(revised.players[0].rated_matches,0,'editing an estimate does not establish rated history');
+assert.equal(revised.players[0].confirmation.rating_elo,1440);
+assert.equal((await db.query("select rating from league_ratings where league_name='Ladder'")).rows[0].rating,'1440.0000');
+const audit=(await db.query('select before_json,after_json from admin_activity_log order by id desc limit 1')).rows[0];
+assert.equal(audit.before_json.player.starting_rating,1300);
+assert.equal(audit.after_json.player.starting_rating,1440,'revision keeps an audited before/after record');
+await assert.rejects(()=>confirm([input(confirmed,1500)]),/STARTING_REVIEW_CONFLICT/,'a stale editor cannot overwrite a newer confirmation');
+await confirm([input((await preview()).players[0],1300)]);
 assert.equal((await preview([2])).players[0].rated_matches,1,'actual evidence wins over zero counters');
 await assert.rejects(()=>preview([5]),/STARTING_REVIEW_PLAYER_NOT_FOUND/,'cross-club IDs fail');
 await assert.rejects(async()=>confirm([input((await preview([2])).players[0])]),/STARTING_REVIEW_HISTORY_EXISTS/);
