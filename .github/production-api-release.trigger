@@ -1,5 +1,5 @@
 {
   "schema_version": 1,
   "confirmation": "DEPLOY PRODUCTION API",
-  "release_parent_sha": "18e22f81bc20df364ed238bee605f1700bffed76"
+  "release_parent_sha": "96c16a2cdf85894ddb173ea73626f0aa984539b5"
 }
