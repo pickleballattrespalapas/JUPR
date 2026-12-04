@@ -189,17 +189,25 @@ async function main() {
       console.log(`PASS ${mode}: preview/start preserves rating choice; ${rounds} rounds scheduled`);
 
       for (let round=1; round<=rounds; round++) {
-        const scores = page.getByRole('spinbutton');
+        // Staff open the same public-created RR without the organizer token.
+        const runner = mode === 'rated' && round === 1 ? adminPage : page;
+        if (runner === adminPage) {
+          await adminPage.goto(`${webOrigin}/admin/round-robin-generator`);
+          const card = adminPage.locator('article').filter({has:adminPage.getByText(title, {exact:true})}).last();
+          await card.getByRole('link', {name:'Open session', exact:true}).click();
+          await adminPage.getByRole('heading', {name:title, exact:true}).waitFor();
+        }
+        const scores = runner.getByRole('spinbutton');
         await scores.first().waitFor();
-        const a = page.locator('input[aria-label$="side A score"]');
-        const b = page.locator('input[aria-label$="side B score"]');
+        const a = runner.locator('input[aria-label$="side A score"]');
+        const b = runner.locator('input[aria-label$="side B score"]');
         const matchCount = await a.count();
         assert(matchCount > 0);
         for (let i=0; i<matchCount; i++) {
           await a.nth(i).fill('11');
           await b.nth(i).fill(String(6 + round));
         }
-        const saved = await clickRequest(page, page.getByRole('button', {name:'Save round scores', exact:true}), `/rounds/${round}/scores`, 'PATCH');
+        const saved = await clickRequest(runner, runner.getByRole('button', {name:'Save round scores', exact:true}), `/rounds/${round}/scores`, 'PATCH');
         assert.equal(saved.body.session.rating_mode, mode);
         assert.equal(saved.body.session.event.rounds[round-1].status, 'saved');
         const last = round === rounds;
@@ -223,10 +231,17 @@ async function main() {
           await page.reload();
         }
         }
-        const advanced = await clickRequest(page, page.getByRole('button', {name:last ? 'Finish session' : 'Next scheduled round', exact:true}), last ? '/complete' : '/advance');
+        const advanced = await clickRequest(runner, runner.getByRole('button', {name:last ? 'Finish session' : 'Next scheduled round', exact:true}), last ? '/complete' : '/advance');
         session = advanced.body.session;
         assert.equal(session.rating_mode, mode);
-        if (!last) await page.waitForURL(new RegExp(`/rounds/${round+1}(?:#.*)?$`));
+        if (!last) await runner.waitForURL(new RegExp(`/rounds/${round+1}(?:#.*)?$`));
+        if (runner === adminPage) {
+          assert.equal(saved.request.edit_token, undefined, 'Admin scoring uses club authorization');
+          // Refresh the original organizer, who can continue the remaining rounds.
+          await page.goto(page.url().replace(/\/rounds\/1(?:#.*)?$/, '/rounds/2'));
+          await page.getByRole('heading', {name:title, exact:true}).waitFor();
+          console.log('PASS public RR: another admin scored and advanced; original organizer resumed');
+        }
         console.log(`PASS ${mode}: scored round ${round}, viewed standings, ${last ? 'finished' : 'advanced'}`);
       }
       assert.equal(session.status, 'completed');

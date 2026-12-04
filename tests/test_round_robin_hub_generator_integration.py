@@ -108,13 +108,13 @@ def test_publication_requires_released_assignments_even_on_completed_session(lin
     admin._require_hub_ready_for_publication(linked_row)
 
 
-def test_staff_can_manage_only_hub_attached_public_round_robins(linked_row):
+def test_staff_can_manage_public_round_robins_with_or_without_a_hub(linked_row):
     linked_row["state"]["mode"] = "public_play_generator"
     linked_row["state"]["generator_kind"] = "round_robin"
     assert admin._is_generator_row(linked_row, "round_robin")
     assert not admin._is_generator_row(linked_row, "ladder")
     del linked_row["state"]["round_robin_hub_id"]
-    assert not admin._is_generator_row(linked_row)
+    assert admin._is_generator_row(linked_row)
     linked_row["state"]["round_robin_hub_id"] = "hub"
     linked_row["state"]["page_state"]["event"]["generatorKind"] = "ladder"
     assert not admin._is_generator_row(linked_row)

@@ -272,13 +272,12 @@ def _is_generator_row(
     state = _state(row)
     mode = str(state.get("mode") or "")
     public_kind = _event_from_state(state).get("generatorKind")
-    linked_public_rr = (mode == "public_play_generator" and state.get("round_robin_hub_id")
-                        and public_kind == "round_robin")
-    # Discovery and review also include standalone organizer sessions. Keep
-    # the existing round-management boundary for callers that mutate play.
+    # Club-authorized staff can run any round robin without replacing its
+    # organizer or attaching it to a hub. Public ladders remain review-only.
+    public_rr = mode == "public_play_generator" and public_kind == "round_robin"
     standalone_public = (include_standalone_public and mode == "public_play_generator"
                          and public_kind in {"round_robin", "ladder"})
-    if mode != "admin_play_generator" and not linked_public_rr and not standalone_public:
+    if mode != "admin_play_generator" and not public_rr and not standalone_public:
         return False
     if generator_kind:
         return str(state.get("generator_kind") or public_kind or "") == str(generator_kind)

@@ -16,7 +16,7 @@ try {
     grant select,insert,update on public.public_live_operations to service_role;
     create table public.live_sessions (
       id uuid primary key default gen_random_uuid(), club_id text not null, session_key text not null,
-      source text, created_by_email text, state jsonb not null default '{}', title text, status text not null default 'active',
+      source text, created_by_email text, edit_token_hash text, state jsonb not null default '{}', title text, status text not null default 'active',
       version bigint not null default 1, created_at timestamptz not null default clock_timestamp(),
       updated_at timestamptz not null default clock_timestamp(), last_seen_at timestamptz,
       expires_at timestamptz, completed_at timestamptz, last_operation_key text,
@@ -31,6 +31,7 @@ try {
     '20261020161332_round_robin_hub_participant_identities.sql',
     '20261023052802_round_robin_operation_recovery.sql',
     '20261028230610_round_robin_hub_shared_courts.sql',
+    '20261204152459_admin_manage_public_round_robins.sql',
   ]) await db.exec(fs.readFileSync(path.join(root, 'supabase/migrations', name), 'utf8'));
   await db.exec('set role service_role');
   const hubId = '71000000-0000-4000-8000-000000000001';
@@ -127,7 +128,7 @@ try {
   assert.equal((await db.query('select count(*) n from play_generator_mutation_receipts')).rows[0].n, 1);
   trace('sql-hub-receipt-bridge', { atomic_receipts: 1 });
 
-  for (const [key, mode, kind] of [['standalone-admin', 'admin_play_generator', 'admin'], ['standalone-public', 'public_play_generator', 'public'], ['standalone-shared', 'admin_play_generator', 'public']]) {
+  for (const [key, mode, kind] of [['standalone-admin', 'admin_play_generator', 'admin'], ['standalone-public', 'public_play_generator', 'public'], ['standalone-shared', 'admin_play_generator', 'public'], ['public-admin', 'public_play_generator', 'admin']]) {
     await db.query('insert into live_sessions(club_id,session_key,state) values($1,$2,$3)', ['club-a', key, {mode, page_state:{event:{generatorKind:'round_robin', name:'before'}}}]);
     const before = (await db.query('select * from live_sessions where session_key=$1', [key])).rows[0];
     const opKey = key.padStart(64, '0');
@@ -154,6 +155,71 @@ try {
     ['club-a','created-admin',{club_id:'club-a',session_key:'created-admin',title:'New',state:{mode:'admin_play_generator'}},newKey,'e'.repeat(64)])).rows[0].result;
   assert.equal(created.session_key,'created-admin');
   assert.equal((await db.query('select count(*) n from play_generator_mutation_receipts where operation_key=$1',[newKey])).rows[0].n,1);
+
+  // An admin and the original organizer share the same session and two leases.
+  await db.query(`insert into live_sessions(club_id,session_key,source,created_by_email,edit_token_hash,state)
+    values('club-a','owner-rr','public_play_generator','organizer@example.test','original-owner-hash',$1)`,
+    [{mode:'public_play_generator',page_state:{event:{generatorKind:'round_robin',currentRoundNumber:1,rounds:[{number:1},{number:2}]}}}]);
+  const readOwner = async () => (await db.query("select * from live_sessions where session_key='owner-rr'")).rows[0];
+  const originalOwner = await readOwner();
+  await insertOperation('owner-rr','admin-takeover','running');
+  const adminKey = 'admin-takeover'.padStart(64,'0');
+  const adminPatch = {state:structuredClone(originalOwner.state)};
+  adminPatch.state.page_state.event.rounds[0].scoreA = 11;
+  const adminArgs = ['club-a','owner-rr',originalOwner.updated_at,originalOwner.version,adminPatch,adminKey,'e'.repeat(64)];
+  const adminSql = 'select commit_admin_play_generator_session($1,$2,$3,$4,$5,$6,$7) result';
+  const publicSql = adminSql.replace('commit_admin_', 'commit_public_');
+  await db.query(adminSql,adminArgs);
+  const savedByAdmin = await readOwner();
+  assert.equal(savedByAdmin.version,originalOwner.version+1);
+  for (const key of ['session_key','source','created_by_email','edit_token_hash','created_at']) assert.deepEqual(savedByAdmin[key],originalOwner[key]);
+  assert.equal(savedByAdmin.state.mode,'public_play_generator');
+  assert.deepEqual(savedByAdmin.state.page_state.event.rounds[1],originalOwner.state.page_state.event.rounds[1]);
+  const ownerKey='original-organizer'.padStart(64,'0');
+  await db.query("insert into public_live_operations values($1,'club-a','owner-rr',$2,'intent')",[ownerKey,'e'.repeat(64)]);
+  const ownerPatch={state:structuredClone(savedByAdmin.state)};
+  ownerPatch.state.page_state.event.currentRoundNumber=2;
+  const ownerArgs=['club-a','owner-rr',originalOwner.updated_at,originalOwner.version,ownerPatch,ownerKey,'e'.repeat(64)];
+  await assert.rejects(db.query(publicSql,ownerArgs),error=>error.code==='PT409');
+  ownerArgs[2]=savedByAdmin.updated_at; ownerArgs[3]=savedByAdmin.version;
+  await db.query(publicSql,ownerArgs);
+  const afterOwner=await readOwner();
+  assert.equal(afterOwner.version,savedByAdmin.version+1);
+  assert.equal(afterOwner.state.page_state.event.currentRoundNumber,2);
+  assert.equal(afterOwner.state.page_state.event.rounds[0].scoreA,11);
+  assert.equal((await db.query(adminSql,adminArgs)).rows[0].result.version,afterOwner.version,'Retry cannot undo the owner edit');
+  await db.query("update live_ladder_admin_operations set status='completed' where operation_key=$1",[adminKey]);
+  await insertOperation('owner-rr','second-admin-edit','running');
+  const nextArgs=['club-a','owner-rr',afterOwner.updated_at,afterOwner.version,{state:afterOwner.state},'second-admin-edit'.padStart(64,'0'),'e'.repeat(64)];
+  for (const [timestamp,numeric] of [[savedByAdmin.updated_at,afterOwner.version],[afterOwner.updated_at,savedByAdmin.version]]) {
+    const staleArgs=[...nextArgs]; staleArgs[2]=timestamp; staleArgs[3]=numeric;
+    await assert.rejects(db.query(adminSql,staleArgs),error=>error.code==='PT409');
+  }
+  await assert.rejects(db.query(adminSql,['other-club',...nextArgs.slice(1)]),error=>error.code==='22023');
+  for (const patch of [
+    {state:{...afterOwner.state,mode:'admin_play_generator'}},
+    {state:{...afterOwner.state,page_state:{event:{generatorKind:'ladder'}}}},
+    {state:afterOwner.state,edit_token_hash:'replacement'},
+    {state:afterOwner.state,created_by_email:'replacement@example.test'},
+  ]) await assert.rejects(db.query(adminSql,[...nextArgs.slice(0,4),patch,...nextArgs.slice(5)]),error=>error.code==='22023');
+  for (const lock of [
+    {generator_submission:{status:'pending'}},
+    {official_publish:{published_at:'2026-12-04T12:00:00Z'}},
+    {official_publish:{published_match_ids:['official-match']}},
+    {page_state:{event:{generatorKind:'ladder'}}},
+  ]) {
+    await db.exec('begin');
+    await db.query("update live_sessions set state=state || $1::jsonb where session_key='owner-rr'",[lock]);
+    await assert.rejects(db.query(adminSql,nextArgs),error=>error.code==='55000');
+    await db.exec('rollback');
+  }
+  await db.exec('begin');
+  await db.query("update live_sessions set pending_operation_key='public-in-progress' where session_key='owner-rr'");
+  await assert.rejects(db.query(adminSql,nextArgs),error=>error.code==='55000');
+  await db.exec('rollback');
+  assert.deepEqual(await readOwner(),afterOwner,'Every rejected write leaves the original RR intact');
+  assert.equal((await db.query('select count(*) n from play_generator_mutation_receipts where operation_key=$1',[nextArgs[5]])).rows[0].n,0);
+  trace('sql-admin-resumes-public-rr', {owner_access_preserved:true,shared_version_leases:true,result_locks_preserved:true,duplicate_writes:0});
 
   // Keep one real assignment when merging an idle duplicate; reject a merge
   // that would combine two previously distinct court commitments.

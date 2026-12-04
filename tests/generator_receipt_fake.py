@@ -46,10 +46,17 @@ def commit_generator_rpc(storage, name, params):
             raise ReceiptConflict("This generator session changed. Reload it before saving.")
         state = row.get("state") or {}
         official = state.get("official_publish") or {}
+        public_rr = (state.get("mode") == "public_play_generator"
+                     and state.get("page_state", {}).get("event", {}).get("generatorKind") == "round_robin")
         if (state.get("round_robin_hub_id") or row.get("pending_operation_key") or state.get("generator_submission")
                 or official.get("published_at") or official.get("published_match_ids")
-                or state.get("mode") not in ({"admin_play_generator", "public_play_generator"} if public else {"admin_play_generator"})):
+                or not (state.get("mode") == "admin_play_generator" or public_rr
+                        or public and state.get("mode") == "public_play_generator")):
             raise ReceiptRejected("Generator requires its authorized hub or results-review workflow")
+        if (patch.get("state", {}).get("mode") != state.get("mode")
+                or not public and public_rr
+                and patch.get("state", {}).get("page_state", {}).get("event", {}).get("generatorKind") != "round_robin"):
+            raise ReceiptRejected("Unsupported generator mutation fields")
         numeric = int(row.get("version") or 1)
         row.update(patch)
         row["version"] = numeric + 1
