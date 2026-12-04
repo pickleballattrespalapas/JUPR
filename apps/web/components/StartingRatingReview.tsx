@@ -69,6 +69,7 @@ export function StartingRatingReview({ apiBase, clubId, accessToken, playerIds, 
   callbacks.current = { onReady, onConfirmed };
   const [rows, setRows] = useState<StartingRatingReviewRow[]>([]);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [editing, setEditing] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -81,7 +82,7 @@ export function StartingRatingReview({ apiBase, clubId, accessToken, playerIds, 
   useEffect(() => {
     const version = ++requestVersion.current;
     const controller = new AbortController();
-    setRows([]); setDrafts({}); setError(""); setLoadedContext(""); setSaving(false);
+    setRows([]); setDrafts({}); setEditing([]); setError(""); setLoadedContext(""); setSaving(false);
     callbacks.current.onReady(false, []);
     if (!ids.length) { setLoading(false); return () => controller.abort(); }
     if (!accessToken) { setLoading(false); setError("Sign in as an administrator to review starting ratings."); return () => controller.abort(); }
@@ -112,10 +113,28 @@ export function StartingRatingReview({ apiBase, clubId, accessToken, playerIds, 
   }, [base, accessToken, contextKey, ids, requests, matchFormat, refresh]);
 
   const currentRows = loadedContext === contextKey ? rows : [];
-  const pending = currentRows.filter(row => row.review_required && !row.has_rated_history);
+  const pending = currentRows.filter(row => (row.review_required || editing.includes(row.player_id)) && !row.has_rated_history);
   const allValid = pending.every(row => validRating(drafts[row.player_id] || ""));
   const estimates = currentRows.filter(row => !row.has_rated_history);
   const established = currentRows.filter(row => row.has_rated_history);
+
+  function editStartingRating(row: StartingRatingReviewRow) {
+    if (disabled || loading || saving || error || loadedContext !== contextKey || matchFormat !== "doubles" || row.has_rated_history || row.can_edit_starting_rating === false) return;
+    setEditing(ids => [...new Set([...ids, row.player_id])]);
+    // Reopen the confirmed estimate, even when staff previously chose a
+    // different starting rating from the player's CourtReserve request.
+    setDrafts(values => ({ ...values, [row.player_id]: row.starting_jupr == null ? "" : String(row.starting_jupr) }));
+    setSavedNotice(false);
+    callbacks.current.onReady(false, currentRows);
+  }
+
+  function cancelEdit(playerId: number) {
+    if (disabled || loading || saving || error || loadedContext !== contextKey) return;
+    const remaining = editing.filter(id => id !== playerId);
+    setEditing(remaining);
+    setDrafts(values => { const next = { ...values }; delete next[playerId]; return next; });
+    callbacks.current.onReady(!currentRows.some(row => row.review_required || remaining.includes(row.player_id)), currentRows);
+  }
 
   async function confirm() {
     if (disabled || loading || saving || !accessToken || !pending.length || !allValid || loadedContext !== contextKey) return;
@@ -144,7 +163,7 @@ export function StartingRatingReview({ apiBase, clubId, accessToken, playerIds, 
     <p className={styles.help}>Players with no rated {matchFormat} history need a confirmed starting estimate before rated play. Players with rated history use their calculated PCS JUPR.</p>
     {loading ? <p role="status" className={styles.status}>Checking {matchFormat} rating history…</p> : null}
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-    {savedNotice && !loading && !error ? <p role="status" className={styles.status}>Starting estimates confirmed.</p> : null}
+    {savedNotice && !loading && !error ? <p role="status" className={styles.status}>Starting estimates saved.</p> : null}
     {established.length ? <details><summary>{established.length} {established.length === 1 ? "player has" : "players have"} rated history — calculated JUPR will be used</summary>
       <ul>{established.map(row => <li key={row.player_id}>{row.name}: JUPR {displayRating(row.rating_jupr)} · {row.rated_matches} rated {row.rated_matches === 1 ? "game" : "games"}</li>)}</ul>
     </details> : null}
@@ -158,17 +177,25 @@ export function StartingRatingReview({ apiBase, clubId, accessToken, playerIds, 
         {row.review_note ? <span className={styles.detail}>{row.review_note}</span> : null}
         {!row.review_required ? <span className={styles.detail}>Starting estimate confirmed{row.confirmed_at ? ` · ${new Date(row.confirmed_at).toLocaleDateString()}` : ""}</span> : null}
       </div>
-      {row.review_required ? <label className={styles.label}>Starting {matchFormat} JUPR
+      {row.review_required || editing.includes(row.player_id) ? <div className={styles.ratingControls}><label className={styles.label}>Starting {matchFormat} JUPR
         <input className={styles.input} type="number" min="1" max="7" step="0.01" inputMode="decimal"
           aria-label={`${row.name} ${matchFormat} starting rating`} value={drafts[row.player_id] ?? ""}
           disabled={disabled || saving || row.can_edit_starting_rating === false}
           aria-invalid={drafts[row.player_id] !== undefined && !validRating(drafts[row.player_id]) || undefined}
           onChange={event => { setDrafts(values => ({ ...values, [row.player_id]: event.target.value })); setSavedNotice(false); callbacks.current.onReady(false, currentRows); }} />
-      </label> : <span className={styles.detail}>Confirmed estimate: {displayRating(row.starting_jupr)}</span>}
+      </label>
+        {editing.includes(row.player_id) ? <button className={styles.secondary} type="button" aria-label={`Cancel starting rating edit for ${row.name}`}
+          disabled={disabled || loading || saving || Boolean(error)} onClick={() => cancelEdit(row.player_id)}>Cancel edit</button> : null}
+      </div> : <div className={styles.ratingControls}>
+        <span className={styles.detail}>Confirmed estimate: {displayRating(row.starting_jupr)}</span>
+        {matchFormat === "doubles" && row.can_edit_starting_rating !== false ? <button className={styles.secondary} type="button" aria-label={`Edit starting rating for ${row.name}`}
+          disabled={disabled || loading || saving || Boolean(error)} onClick={() => editStartingRating(row)}>Edit starting rating</button> : null}
+      </div>}
     </div>)}</div>
+    {editing.length ? <p role="status" className={styles.status}>Save or cancel rating edits before continuing.</p> : null}
     {!loading && !error && currentRows.length && !pending.length ? <p role="status" className={styles.status}>All selected players are ready for rated {matchFormat} play.</p> : null}
     <div className={styles.actions}>
-      {pending.length ? <button className={styles.button} type="button" disabled={disabled || loading || saving || !allValid || Boolean(error)} onClick={() => void confirm()}>{saving ? "Confirming…" : `Confirm starting ${pending.length === 1 ? "rating" : "ratings"} (${pending.length})`}</button> : null}
+      {pending.length ? <button className={styles.button} type="button" disabled={disabled || loading || saving || !allValid || Boolean(error)} onClick={() => void confirm()}>{saving ? "Saving…" : `${editing.length ? "Save" : "Confirm"} starting ${pending.length === 1 ? "rating" : "ratings"} (${pending.length})`}</button> : null}
       <button className={styles.secondary} type="button" disabled={disabled || loading || saving} onClick={() => { setSavedNotice(false); setRefresh(value => value + 1); }}>Recheck ratings</button>
     </div>
   </section>;
