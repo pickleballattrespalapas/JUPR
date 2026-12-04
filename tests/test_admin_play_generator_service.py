@@ -387,15 +387,17 @@ def test_ladder_session_lists_only_round_one_until_advance():
     )["session"]["generator_kind"] == "ladder"
 
 
-@pytest.mark.parametrize("mode,linked,expected", [
-    ("admin_play_generator", False, True),
-    ("public_play_generator", False, False),
-    ("public_play_generator", True, True),
+@pytest.mark.parametrize("mode,kind,linked,expected", [
+    ("admin_play_generator", "round_robin", False, True),
+    ("public_play_generator", "round_robin", False, True),
+    ("public_play_generator", "round_robin", True, True),
+    ("public_play_generator", "ladder", False, False),
+    ("other", "round_robin", False, False),
 ])
-def test_admin_session_capabilities_match_existing_mutation_authority(mode, linked, expected):
+def test_admin_session_capabilities_match_mutation_authority(mode, kind, linked, expected):
     from jupr_app.services import admin_play_generator_service as service
     row = {"club_id": "club", "session_key": "session", "state": {"mode": mode,
-        "page_state": {"event": {"generatorKind": "round_robin"}}}}
+        "page_state": {"event": {"generatorKind": kind}}}}
     if linked:
         row["state"]["round_robin_hub_id"] = "hub"
     payload = service._session_payload(row)

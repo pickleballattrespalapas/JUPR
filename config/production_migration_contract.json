@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "profile": "tres-round-robin-hub-2026-10-20",
-  "repository_migration_content_sha256": "defbd91c3f557b37215d92249e609969acdab59661f11060ed5e5a5e9bd9633e",
+  "repository_migration_content_sha256": "0b96d3c58c7c420e61c02cc0850b95a100d541e0acc7cebff99ba39ac883dbdc",
   "allow_additional_ledger_names": true,
   "allowed_duplicate_ledger_names": [
     "tournament_admin_operations"
@@ -185,7 +185,8 @@
     "tournament_team_open_roster_spots",
     "reopen_four_player_team_after_withdrawal",
     "interclub_organizer_managed",
-    "managed_interclub_club_entries"
+    "managed_interclub_club_entries",
+    "admin_manage_public_round_robins"
   ],
   "required_ledger_names": [
     "add_admin_activity_log",
@@ -196,6 +197,7 @@
     "add_replay_jobs",
     "add_tournament_partner_links",
     "admin_diagnostics_guarded_operations",
+    "admin_manage_public_round_robins",
     "admin_personal_notifications",
     "admin_player_merge_transactions",
     "admin_tournament_registration_player_link",
