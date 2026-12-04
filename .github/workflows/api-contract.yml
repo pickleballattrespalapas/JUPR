@@ -173,6 +173,7 @@ jobs:
             tests/test_adaptive_play_engine.py \
             tests/test_public_play_generator_service.py \
             tests/test_admin_play_generator_service.py \
+            tests/test_admin_resume_public_round_robin.py \
             tests/test_round_robin_hub.py \
             tests/test_round_robin_hub_pause_substitution.py \
             tests/test_hub_match_players.py \
