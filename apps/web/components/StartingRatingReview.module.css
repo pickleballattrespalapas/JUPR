@@ -13,6 +13,7 @@
 .input:disabled, .textarea:disabled { background: #f1f5f9; color: #475569; }
 .textarea { min-height: 130px; resize: vertical; }
 .label { display: grid; gap: .35rem; font-size: .9rem; font-weight: 600; }
+.ratingControls { display: grid; gap: .5rem; }
 .actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: .8rem; }
 .button, .secondary { min-height: 44px; padding: .65rem 1rem; border: 1px solid #0f172a; border-radius: 999px; font: inherit; font-weight: 700; cursor: pointer; }
 .button { background: #0f172a; color: #fff; }
