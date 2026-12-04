@@ -76,5 +76,89 @@ const props={apiBase:'https://api.test',clubId:'club',accessToken:'token',player
   await act(async()=>button(tree,'Recheck ratings').props.onClick());
   assert.equal(ready.at(-1),true);assert.equal(calls.filter(call=>call.url.endsWith('/confirm')).length,1);
   await act(async()=>tree.unmount());
-  console.log('PASS Starting-rating review: explicit estimates, established history, ranges, exact fingerprints, authoritative readback, incomplete/stale responses, uncertain-write recovery.');
+
+  // Confirming a pre-play estimate must not permanently remove staff editing.
+  rows=[seed(1,{name:'Michael Porter',rating_jupr:3.6,starting_jupr:3.6,review_required:false,confirmed_at:'2026-12-02T10:00:00Z',requested_rating:'4.0',requested_jupr:4,requested_rating_differs:true}),seed(2),seed(3,{has_rated_history:true,rated_matches:8,review_required:false,can_edit_starting_rating:false})];
+  calls=[];ready=[];
+  let conflict=false,confirmedRows=[];
+  global.fetch=async(url,options)=>{
+    const body=JSON.parse(options.body);calls.push({url,body});
+    if(url.endsWith('/confirm')){
+      if(conflict)return {ok:false,json:async()=>({detail:{message:'Rating history changed. Recheck ratings.'}})};
+      rows=rows.map(row=>{
+        const review=body.reviews.find(item=>item.player_id===row.player_id);
+        return review?{...row,starting_jupr:review.rating_jupr,rating_jupr:review.rating_jupr,review_required:false,confirmed_at:'2026-12-04T10:00:00Z',state_fingerprint:`updated-${row.player_id}`} : row;
+      });
+      return {ok:true,json:async()=>({players:structuredClone(rows.filter(row=>body.reviews.some(item=>item.player_id===row.player_id)))})};
+    }
+    return {ok:true,json:async()=>({players:structuredClone(rows.filter(row=>body.player_ids.includes(row.player_id)))})};
+  };
+  const editProps={...props,playerIds:[1,2,3],requestedRatings:{'1':'4.0'},onReady:value=>ready.push(value),onConfirmed:value=>{confirmedRows=value;}};
+  const edit=id=>tree.root.findByProps({'aria-label':`Edit starting rating for ${id===1?'Michael Porter':`Player ${id}`}`});
+  const cancel=id=>tree.root.findByProps({'aria-label':`Cancel starting rating edit for ${id===1?'Michael Porter':`Player ${id}`}`});
+  const michael=()=>tree.root.findByProps({'aria-label':'Michael Porter doubles starting rating'});
+  await act(async()=>{tree=create(React.createElement(Component,editProps));});
+  assert.equal(ready.at(-1),false,'Other unconfirmed players still require review');
+  assert.equal(tree.root.findAllByProps({'aria-label':'Edit starting rating for Player 3'}).length,0);
+  await act(async()=>edit(1).props.onClick());
+  assert.equal(michael().props.value,'3.6','Reopen the confirmed estimate, not a previously reviewed CourtReserve request');
+  await act(async()=>cancel(1).props.onClick());
+  assert.equal(ready.at(-1),false,'Cancel does not bypass another player’s required review');
+  await act(async()=>edit(1).props.onClick());
+  await act(async()=>michael().props.onChange({target:{value:''}}));
+  assert.equal(button(tree,'Save starting ratings (2)').props.disabled,true);
+  await act(async()=>michael().props.onChange({target:{value:'7.1'}}));
+  assert.equal(button(tree,'Save starting ratings (2)').props.disabled,true);
+  await act(async()=>michael().props.onChange({target:{value:'3.8'}}));
+  await act(async()=>button(tree,'Save starting ratings (2)').props.onClick());
+  assert.deepEqual(calls.find(call=>call.url.endsWith('/confirm')).body.reviews,[
+    {player_id:1,rating_jupr:3.8,expected_state_fingerprint:'fingerprint-1',requested_rating:'4.0'},
+    {player_id:2,rating_jupr:3,expected_state_fingerprint:'fingerprint-2'}
+  ]);
+  assert.equal(ready.at(-1),true,'Saved edits become ready only after an authoritative readback');
+  assert.equal(confirmedRows.find(row=>row.player_id===1).rating_jupr,3.8,'Parents receive the revised rating for court placement');
+  assert.match(text(tree.toJSON()),/Confirmed estimate: 3.8/);
+  await act(async()=>edit(1).props.onClick());
+  assert.equal(michael().props.value,'3.8');
+  assert.equal(ready.at(-1),false,'Even an optional edit pauses rated-play readiness');
+  await act(async()=>edit(2).props.onClick());
+  await act(async()=>cancel(1).props.onClick());
+  assert.equal(ready.at(-1),false,'Another optional edit is still open');
+  await act(async()=>cancel(2).props.onClick());
+  assert.equal(ready.at(-1),true);
+  assert.equal(calls.filter(call=>call.url.endsWith('/confirm')).length,1,'Cancel never writes');
+
+  // Unsaved edits are scoped to the current roster, and disabled forms stay read-only.
+  await act(async()=>edit(1).props.onClick());
+  await act(async()=>tree.update(React.createElement(Component,{...editProps,playerIds:[2],requestedRatings:{}})));
+  assert.equal(ready.at(-1),true);
+  assert.equal(tree.root.findAllByType('input').length,0);
+  await act(async()=>tree.update(React.createElement(Component,{...editProps,disabled:true})));
+  assert.equal(edit(1).props.disabled,true);
+  await act(async()=>edit(1).props.onClick());
+  assert.equal(tree.root.findAllByProps({'aria-label':'Michael Porter doubles starting rating'}).length,0);
+  await act(async()=>tree.update(React.createElement(Component,editProps)));
+
+  // A first rated result arriving during an edit requires readback; it cannot be overridden.
+  await act(async()=>edit(1).props.onClick());
+  await act(async()=>michael().props.onChange({target:{value:'3.9'}}));
+  conflict=true;
+  rows=rows.map(row=>row.player_id===1?{...row,has_rated_history:true,rated_matches:1,can_edit_starting_rating:false}:row);
+  await act(async()=>button(tree,'Save starting rating (1)').props.onClick());
+  assert.equal(ready.at(-1),false);
+  assert.equal(cancel(1).props.disabled,true,'An uncertain or rejected write must be rechecked before continuing');
+  assert.equal(button(tree,'Save starting rating (1)').props.disabled,true);
+  await act(async()=>button(tree,'Recheck ratings').props.onClick());
+  assert.equal(ready.at(-1),true);
+  assert.equal(tree.root.findAllByProps({'aria-label':'Edit starting rating for Michael Porter'}).length,0);
+  assert.equal(calls.filter(call=>call.url.endsWith('/confirm')).length,2,'Recheck does not automatically repeat a write');
+  await act(async()=>tree.unmount());
+
+  // The doubles override does not imply that immutable singles baselines can be edited.
+  rows=[seed(1,{review_required:false,can_edit_starting_rating:false})];
+  await act(async()=>{tree=create(React.createElement(Component,{...props,playerIds:[1],requestedRatings:{},matchFormat:'singles',onReady:()=>{}}));});
+  assert.equal(button(tree,'Edit starting rating'),undefined);
+  assert.equal(tree.root.findAllByType('input').length,0);
+  await act(async()=>tree.unmount());
+  console.log('PASS Starting-rating review: initial and revised estimates, mixed reviews, save/cancel gates, readonly history and singles, validation, fingerprints, readback, roster changes, and uncertain-write recovery.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
