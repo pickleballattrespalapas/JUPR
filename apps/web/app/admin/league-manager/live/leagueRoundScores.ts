@@ -1,3 +1,8 @@
+export function roundHasAppliedMovement(round: { operation_key?: string | null; movement_json?: unknown }): boolean {
+  const movement = round.movement_json as { operation_key?: string } | null;
+  return Boolean(String(round.operation_key || movement?.operation_key || "").trim());
+}
+
 export type RoundScorePlayer = { id: number; name: string };
 export type RoundScoreGame = {
   key: string;
@@ -10,18 +15,18 @@ export type RoundScoreGame = {
   notPlayed?: boolean;
   note?: string | null;
   unusualReason?: string | null;
-  correctionUrl?: string;
   officialMatchId?: number;
+  officialRowVersion?: number;
   corrected?: boolean;
 };
 export type RoundScoreStanding = RoundScorePlayer & { wins: number; losses: number; differential: number };
 
-export function courtScoreCorrectionUrl(games: RoundScoreGame[]): string | undefined {
-  const recorded = games.filter(game => !game.notPlayed || game.officialMatchId != null);
-  if (recorded.length < 2 || recorded.some(game => !Number.isSafeInteger(game.officialMatchId) || Number(game.officialMatchId) <= 0)) return undefined;
-  const ids = [...new Set(recorded.map(game => game.officialMatchId))].join(",");
-  const query = new URLSearchParams({ match_ids: ids, selected_ids: ids });
-  return `/admin/match-log/bulk?${query.toString()}`;
+export type OfficialScoreGame = RoundScoreGame & { officialMatchId: number; officialRowVersion: number; scoreT1: number; scoreT2: number };
+
+export function isOfficialScoreGame(game: RoundScoreGame): game is OfficialScoreGame {
+  return !game.notPlayed && Number.isSafeInteger(game.officialMatchId) && Number(game.officialMatchId) > 0
+    && Number.isSafeInteger(game.officialRowVersion) && Number(game.officialRowVersion) > 0
+    && game.scoreT1 != null && game.scoreT2 != null;
 }
 
 export function roundCourtStandings(games: RoundScoreGame[]): RoundScoreStanding[] {
@@ -55,10 +60,7 @@ export function savedRoundScoreGames(
   const player = (id: unknown): RoundScorePlayer => ({ id: Number(id), name: names.get(Number(id)) || `Player ${id}` });
   const games: RoundScoreGame[] = (round.matches_json || []).map((row, index) => {
     const slot = slots.find(candidate => candidate.row_id === row.series_key);
-    const query = new URLSearchParams();
-    if (row.official_match_id != null) query.set("match_id", String(row.official_match_id));
-    else if (row.context_id) { query.set("context_type", "league_live_session"); query.set("context_id", String(row.context_id)); }
-    const canCorrect = Boolean(query.size) && !["unavailable", "snapshot"].includes(round.score_readback_status || "snapshot");
+    const verified = ["current", "blocked"].includes(round.score_readback_status || "");
     const score = (value: unknown) => value == null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
     return {
       key: String(row.context_id || `${row.series_key || index}:${row.game_number || 1}`),
@@ -70,8 +72,8 @@ export function savedRoundScoreGames(
       notPlayed: Boolean(row.score_excluded),
       note: row.score_excluded ? "Excluded from official results" : String(row.substitution_reason || ""),
       corrected: Boolean(row.score_corrected),
-      officialMatchId: canCorrect && row.official_match_id != null ? Number(row.official_match_id) : undefined,
-      correctionUrl: canCorrect ? `/admin/match-log/edit?${query.toString()}` : undefined,
+      officialMatchId: verified && row.official_match_id != null ? Number(row.official_match_id) : undefined,
+      officialRowVersion: verified && row.official_row_version != null ? Number(row.official_row_version) : undefined,
     };
   });
   for (const skipped of preview.unplayed_games || []) {
