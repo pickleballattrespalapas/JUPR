@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { courtScoreCorrectionUrl, roundCourtStandings, type RoundScoreGame } from "./leagueRoundScores";
+import { isOfficialScoreGame, roundCourtStandings, type OfficialScoreGame, type RoundScoreGame } from "./leagueRoundScores";
 
-export function LeagueRoundScoreReview({ games, disabled = false, onEdit }: {
+export function LeagueRoundScoreReview({ games, disabled = false, onEdit, onCorrect }: {
   games: RoundScoreGame[];
   disabled?: boolean;
   onEdit?: (game: RoundScoreGame) => void;
+  onCorrect?: (games: OfficialScoreGame[]) => void;
 }) {
   const [courtFilter, setCourtFilter] = useState("");
   const [playerFilter, setPlayerFilter] = useState("");
@@ -26,7 +27,7 @@ export function LeagueRoundScoreReview({ games, disabled = false, onEdit }: {
         const courtGames = games.filter(game => game.court === court);
         const standings = roundCourtStandings(courtGames);
         const filteredGames = courtGames.filter(includesPlayer);
-        const courtCorrectionUrl = onEdit ? undefined : courtScoreCorrectionUrl(courtGames);
+        const played = courtGames.filter(game => !game.notPlayed);
         return <section key={court} style={{ border: "1px solid #cbd5e1", borderRadius: 12, padding: ".75rem", background: "white" }}>
           <h4 style={{ margin: "0 0 .5rem" }}>Court {court}</h4>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -36,7 +37,7 @@ export function LeagueRoundScoreReview({ games, disabled = false, onEdit }: {
               <td>{row.name}</td><td align="center"><strong>{row.wins}–{row.losses}</strong></td><td align="right">{row.differential > 0 ? "+" : ""}{row.differential}</td>
             </tr>)}</tbody>
           </table>
-          {courtCorrectionUrl ? <p style={{ margin: ".6rem 0" }}><a href={courtCorrectionUrl} target="_blank" rel="noopener noreferrer">Correct this court’s scores ↗</a></p> : null}
+          {onCorrect && played.length > 1 && played.every(isOfficialScoreGame) ? <p style={{ margin: ".6rem 0" }}><button type="button" disabled={disabled} onClick={() => onCorrect(played)}>Correct this court’s scores</button></p> : null}
           <details open={Boolean(query || courtFilter || courtGames.some(game => game.unusualReason))}>
             <summary style={{ cursor: "pointer", padding: ".6rem 0", fontWeight: 700 }}>View {filteredGames.length} game{filteredGames.length === 1 ? "" : "s"}{query ? " for this player" : ""}</summary>
             {filteredGames.map(game => <div key={game.key} style={{ borderTop: "1px solid #e2e8f0", padding: ".6rem 0" }}>
@@ -46,7 +47,7 @@ export function LeagueRoundScoreReview({ games, disabled = false, onEdit }: {
               {game.notPlayed ? <small>Not counted</small> : null}
               {game.note ? <small style={{ display: "block" }}>{game.note}</small> : null}
               {game.unusualReason ? <p role="alert" style={{ color: "#92400e" }}>{game.unusualReason}</p> : null}
-              {onEdit ? <button type="button" disabled={disabled} onClick={() => onEdit(game)}>Edit this game</button> : game.correctionUrl ? <a href={game.correctionUrl} target="_blank" rel="noopener noreferrer">Correct this score ↗</a> : null}
+              {onEdit ? <button type="button" disabled={disabled} onClick={() => onEdit(game)}>Edit this game</button> : onCorrect && isOfficialScoreGame(game) ? <button type="button" disabled={disabled} onClick={() => onCorrect([game])}>Correct this score</button> : null}
             </div>)}
           </details>
         </section>;

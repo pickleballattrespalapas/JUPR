@@ -5,7 +5,8 @@ import { LeagueLiveGameEditor } from "./LeagueLiveGameEditor";
 import { LeagueLiveAttendanceEditor } from "./LeagueLiveAttendanceEditor";
 import { LeagueRoundScoreReview } from "./LeagueRoundScoreReview";
 import { LeagueSavedRoundScores } from "./LeagueSavedRoundScores";
-import type { RoundScoreGame } from "./leagueRoundScores";
+import { roundHasAppliedMovement, savedRoundScoreGames, type RoundScoreGame } from "./leagueRoundScores";
+import { saveLeagueScoreCorrection, type ScoreChange, type CorrectionAttempt } from "./leagueScoreCorrection";
 import { actualGamePlayers, gameEditError, gameHasSubstitution, scheduledGamePlayers, type LeagueLiveGameEdits, type LeagueLiveGameEdit } from "./leagueLiveGameEdits";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -74,6 +75,7 @@ type SeriesScoreState = {
 };
 type LeagueLiveSession = {
   id: string;
+  club_id?: string;
   league_name: string;
   week_tag: string;
   status: string;
@@ -425,7 +427,8 @@ class LeagueLiveRequestError extends Error {
   readonly uncertain: boolean;
   readonly operationKey: string | null;
 
-  constructor(message: string, status: number, uncertain = false, operationKey: string | null = null) {
+  constructor(message: string, status: number, uncertain = false, operationKey: string | null = null,
+    readonly code?: string, readonly operationId?: string) {
     super(message);
     this.name = "LeagueLiveRequestError";
     this.status = status;
@@ -561,11 +564,6 @@ function movementSummary(movement?: LeagueMovementPayload | Record<string, unkno
   return moved ? `${moved} move(s)` : "No movement";
 }
 
-function roundHasAppliedMovement(round: LeagueLiveRound): boolean {
-  const movement = asRecord(round.movement_json);
-  return Boolean(String(round.operation_key || movement.operation_key || "").trim());
-}
-
 function resumableSessionsForLeague(sessions: LeagueLiveSession[], leagueName: string): LeagueLiveSession[] {
   return sessions.filter((session) => (
     session.league_name === leagueName
@@ -643,6 +641,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
   const [sessionStatus, setSessionStatus] = useState("active");
   const [sessionNotes, setSessionNotes] = useState("");
   const [roundHistory, setRoundHistory] = useState<LeagueLiveRound[]>([]);
+  const [pendingCorrectionRound, setPendingCorrectionRound] = useState<number | null>(null);
   const [publishOperations, setPublishOperations] = useState<LeagueLivePublishOperation[]>([]);
   const [ratingReview, setRatingReview] = useState<LeagueLiveRatingReview | null>(null);
   const [courts, setCourts] = useState<CourtDraft[]>([{ court: "1", formatType: "4-player", playerNames: "" }]);
@@ -701,6 +700,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
   const sessionListRequest = useLatestRequestGuard(accessToken);
   const sessionDetailRequest = useLatestRequestGuard(accessToken);
   const actionRequest = useLatestRequestGuard(accessToken);
+  useEffect(() => () => actionRequest.invalidate(), [actionRequest, apiBase, clubId]);
   const createRecoveryStorageKey = `jupr-league-live-create-recovery:${clubId}`;
   const playerCreateRecoveryStorageKey = `jupr-league-live-player-create-recovery:${clubId}`;
 
@@ -1100,6 +1100,8 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
         response.status,
         detailRecord?.kind === "uncertain" || detailRecord?.recovery_required === true || (!explicitlyFailed && uncertainStatus),
         typeof detailRecord?.operation_key === "string" ? detailRecord.operation_key : null,
+        typeof detailRecord?.code === "string" ? detailRecord.code : undefined,
+        typeof detailRecord?.operation_id === "string" ? detailRecord.operation_id : undefined,
       );
     }
     return payload as T;
@@ -1225,6 +1227,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     setSessionStatus("active");
     setSessionNotes("");
     setRoundHistory([]);
+    setPendingCorrectionRound(null);
     setPublishOperations([]);
     setCompensationReference("");
     setCompensationReason("");
@@ -1788,6 +1791,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
   }
 
   function selectLeague(selectedLeague: string) {
+    actionRequest.invalidate();
     setWorkflowStep(1);
     setLeagueName(selectedLeague);
     sessionListRequest.invalidate();
@@ -2170,6 +2174,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
   }
 
   function selectSession(selectedSessionId: string) {
+    actionRequest.invalidate();
     if (selectedSessionId) void loadSessionDetail(selectedSessionId);
     else {
       sessionDetailRequest.invalidate();
@@ -2339,7 +2344,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
 
   function editReviewedScores() {
     if (scoresPublished) {
-      setMessage("These scores are already official. Use Match Log recovery instead of editing the completed publish.");
+      setMessage("These scores are official. Choose “Correct a published score” in this session to edit them.");
       return;
     }
     setScoreReviewMode(false);
@@ -2355,23 +2360,71 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     requestAnimationFrame(() => document.getElementById(`score-${game.key}`)?.focus());
   }
 
+  async function readSavedRounds(generation: number, targetRound = currentRound) {
+    const payload = await requestJson<LeagueLiveDetailResponse>(`/admin/clubs/${encodeURIComponent(clubId)}/league-manager/live-sessions/${encodeURIComponent(loadedSessionId)}`, { cache: "no-store" });
+    if (!actionRequest.isCurrent(generation)) throw new Error("The selected session changed.");
+    if (payload.session.id !== loadedSessionId || payload.session.club_id !== clubId || payload.session.league_name !== sessionLeagueName || payload.session.updated_at !== sessionUpdatedAt) {
+      throw new Error("The live session changed elsewhere. Reopen it before continuing.");
+    }
+    setRoundHistory(payload.rounds);
+    const published = payload.rounds.find(round => round.round_number === currentRound && round.status === "submitted");
+    if (targetRound === currentRound && published && scoresPublished && !roundPublished && !roundHasAppliedMovement(published)) {
+      const matches = published.matches_json || [];
+      if (published.score_readback_status !== "current" || canonicalJson(matches) !== canonicalJson(officialRoundMatches)) setMovementPlanStale(true);
+      if (published.score_readback_status === "current") setOfficialRoundMatches(matches);
+    }
+    return payload.rounds;
+  }
+
   async function refreshSavedRoundScores() {
     if (!requireCurrentSession("refreshing saved round scores")) return;
     const generation = actionRequest.begin();
     setBusy(true);
     try {
-      const payload = await requestJson<LeagueLiveDetailResponse>(`/admin/clubs/${encodeURIComponent(clubId)}/league-manager/live-sessions/${encodeURIComponent(loadedSessionId)}`);
-      if (!actionRequest.isCurrent(generation)) return;
-      if (payload.session.updated_at !== sessionUpdatedAt) throw new Error("The live session changed elsewhere. Reload the session before refreshing its movement.");
-      setRoundHistory(payload.rounds || []);
-      const published = payload.rounds.find(round => round.round_number === currentRound && round.status === "submitted");
-      if (published && scoresPublished && !roundPublished) {
-        setOfficialRoundMatches(published.matches_json || []);
-        setMovementPlanStale(true);
-      }
-      setMessage("Saved scores refreshed. Your current-round entries are retained. If a score changed, recalculate movement before continuing.");
+      await readSavedRounds(generation);
     } catch (error) {
       if (actionRequest.isCurrent(generation)) setMessage(error instanceof Error ? error.message : "Unable to refresh saved scores.");
+    } finally {
+      if (actionRequest.isCurrent(generation)) setBusy(false);
+    }
+  }
+
+  async function correctSavedRoundScores(targetRound: number, changes: ScoreChange[], attempt: CorrectionAttempt, retain: () => void): Promise<string> {
+    if (!requireCurrentSession("correcting a published score")) throw new Error("Select the live session first.");
+    const generation = actionRequest.begin();
+    const planning = targetRound === currentRound && scoresPublished && !roundPublished && sessionStatus === "active";
+    let verifiedRound: LeagueLiveRound | undefined;
+    const checkSession = () => {
+      if (!actionRequest.isCurrent(generation)) throw new Error("The selected session changed.");
+    };
+    setBusy(true);
+    try {
+      await saveLeagueScoreCorrection({
+        clubId, changes, attempt, request: requestJson, checkSession,
+        onWriting: () => { retain(); if (planning) setMovementPlanStale(true); },
+        readGames: async () => {
+          const rounds = await readSavedRounds(generation, targetRound);
+          verifiedRound = rounds.find(row => row.round_number === targetRound && row.status === "submitted");
+          if (!verifiedRound || !["current", "blocked"].includes(verifiedRound.score_readback_status || "")) {
+            throw new Error("PCS could not verify the official games for this round. Try again here.");
+          }
+          return savedRoundScoreGames(verifiedRound, playerNamesById);
+        },
+      });
+      checkSession();
+      const saved = `Round ${targetRound}, Court ${changes[0].game.court} scores saved.`;
+      if (!planning || !verifiedRound || roundHasAppliedMovement(verifiedRound)) return saved;
+      try {
+        const plan = await requestCurrentMovementPlan(verifiedRound.matches_json || []);
+        checkSession();
+        setMovementPlan(plan);
+        setMovementPlanStale(false);
+        return `${saved} Review the updated Round ${plan.next_round} court board, then apply movement to continue.`;
+      } catch (error) {
+        checkSession();
+        setMovementPlanStale(true);
+        return `${saved} ${leagueLiveOperatorMessage(error, "The court board could not be refreshed.")} Refresh the board here before applying movement.`;
+      }
     } finally {
       if (actionRequest.isCurrent(generation)) setBusy(false);
     }
@@ -2753,6 +2806,14 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     return { action: "attendance", active_player_ids: selectedIds, players: additions, ...(sizes ? { court_sizes: sizes } : {}) };
   }
 
+  function requestCurrentMovementPlan(matches: Array<Record<string, unknown>>, resetBoard = false) {
+    return requestMovementPlan({
+      targetSessionId: loadedSessionId, targetRound: currentRound, expectedUpdatedAt: sessionUpdatedAt,
+      matches, courtDrafts: courts, assignments: resetBoard ? [] : movementOverridePayload(),
+      rosterChange: rosterChangePayload(), benchPlayerIds: benchOverrideIds,
+    });
+  }
+
   async function previewPythonMovement(resetBoard = false) {
     const setupError = setupContextError();
     if (setupError) {
@@ -2771,20 +2832,10 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
       return;
     }
     const generation = actionRequest.begin();
-    const requestedSessionId = loadedSessionId;
     setBusy(true);
     setMessage(null);
     try {
-      const payload = await requestMovementPlan({
-        targetSessionId: requestedSessionId,
-        targetRound: currentRound,
-        expectedUpdatedAt: sessionUpdatedAt,
-        matches,
-        courtDrafts: courts,
-        assignments: resetBoard ? [] : movementOverridePayload(),
-        rosterChange: rosterChangePayload(),
-        benchPlayerIds: benchOverrideIds,
-      });
+      const payload = await requestCurrentMovementPlan(matches, resetBoard);
       if (!actionRequest.isCurrent(generation)) return;
       if (resetBoard) { setMovementOverrides({}); setMovementSlots({}); }
       setMovementPlan(payload);
@@ -2892,7 +2943,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
 
   async function applyMovement(confirmationText: string): Promise<ActionCompletion> {
     if (!requireCurrentSession("applying next-round movement")) throw new Error("Resume the current persisted session before applying movement.");
-    if (!scoresPublished || !movementPlan || movementPlanStale) {
+    if (!scoresPublished || !movementPlan || movementPlanStale || pendingCorrectionRound === currentRound) {
       throw new Error("Refresh and validate the current court board before applying it.");
     }
     const appliedRoundNumber = currentRound;
@@ -3120,6 +3171,10 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
   if (!liveCourtFormats.length) liveCourtFormats.push("4-Player", "5-Player");
   const unresolvedPastedPlayers = pastedPlayerResolutions.filter((row) => row.status !== "existing").length;
   const persistedSessionPlayable = !sessionIsCurrentLeague || sessionStatus === "active";
+  const savedScores = sessionIsCurrentLeague ? <LeagueSavedRoundScores key={loadedSessionId} rounds={roundHistory}
+    onPendingRound={setPendingCorrectionRound} recoveryKey={`jupr-league-score-correction:${clubId}:${setupOperatorId}:${loadedSessionId}`}
+    playerNames={playerNamesById} busy={busy} onBoard={workflowStep === 5} hasManualPlacements={Object.keys(movementOverrides).length > 0}
+    onRefresh={() => void refreshSavedRoundScores()} onSave={correctSavedRoundScores} /> : null;
   const setupReady = Boolean(detail && loadedLeagueName === leagueName && roundContextValid && matchDateValid && persistedSessionPlayable);
   const playersReady = setupReady && attendeePlayerIds.length >= 4 && pasteResolutionCurrent && !pasteDuplicateNames.length && !unresolvedPastedPlayers && !playerCreateRecovery && Boolean(rosterSuggestion || (sessionIsCurrentLeague && sessionRoster.length >= 4));
   const courtsReady = playersReady && Boolean(preview?.courts?.length) && sessionIsCurrentLeague;
@@ -3187,7 +3242,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
         </article>
       ) : null}
 
-      {sessionIsCurrentLeague ? <LeagueSavedRoundScores key={loadedSessionId} rounds={roundHistory} playerNames={playerNamesById} busy={busy} onRefresh={() => void refreshSavedRoundScores()} /> : null}
+      {workflowStep !== 5 ? savedScores : null}
 
       {!sessionId && setupDraftSaveState ? <section aria-label="Setup draft saving" style={{ ...cardStyle, background: setupDraftSaveState === "saved" ? "#f0fdf4" : "#fffbeb" }}>
         <p role="status" style={{ marginTop: 0 }}>{setupDraftSaveState === "saved"
@@ -3591,6 +3646,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
 
           </section>
 
+          {savedScores}
           {movementPlan ? (
             <section style={{ padding: "0.75rem", border: `1px solid ${movementPlanStale ? "#fca5a5" : "#86efac"}`, borderRadius: "12px", background: movementPlanStale ? "#fef2f2" : "#f0fdf4" }}>
               <h3 style={{ marginTop: 0 }}>Next-round movement plan</h3>
@@ -3611,7 +3667,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
               <button type="button" onClick={() => void previewPythonMovement()} disabled={busy || !arrivalRatingsReady || !scoresPublished || !sessionIsCurrentLeague || !roundContextValid || !matchDateValid || sessionStatus !== "active"} style={ghostButtonStyle}>{busy ? "Loading court board…" : !movementPlan ? "Load court board" : movementPlanStale ? "Validate board changes" : "Refresh court board"}</button>
               <button type="button" onClick={() => void previewPythonMovement(true)} disabled={busy || !arrivalRatingsReady || !scoresPublished || roundPublished || !sessionIsCurrentLeague || !roundContextValid || !matchDateValid || sessionStatus !== "active"} style={ghostButtonStyle}>Recalculate movement from scores</button>
               {Object.keys(movementOverrides).length ? <small>Recalculating replaces manual court moves with the score-based placements.</small> : null}
-              <ConfirmAction triggerLabel="Apply movement and continue" title={`Apply Round ${currentRound} movement?`} description="This saves the reviewed next-round roster and courts. Official scores are not republished." confirmLabel="Yes, apply movement" confirmationText="APPLY LEAGUE MOVEMENT" disabled={busy || !arrivalRatingsReady || !scoresPublished || !movementPlan || movementPlanStale || !sessionIsCurrentLeague || sessionStatus !== "active"} busy={busy} onConfirm={applyMovement} />
+              <ConfirmAction triggerLabel="Apply movement and continue" title={`Apply Round ${currentRound} movement?`} description="This saves the reviewed next-round roster and courts. Official scores are not republished." confirmLabel="Yes, apply movement" confirmationText="APPLY LEAGUE MOVEMENT" disabled={busy || !arrivalRatingsReady || !scoresPublished || !movementPlan || movementPlanStale || pendingCorrectionRound === currentRound || !sessionIsCurrentLeague || sessionStatus !== "active"} busy={busy} onConfirm={applyMovement} />
             </span>
           </div>
         </article>
