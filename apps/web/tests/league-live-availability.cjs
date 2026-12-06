@@ -43,8 +43,14 @@ const gameEditorModule = load("app/admin/league-manager/live/LeagueLiveGameEdito
 const attendanceEditorModule = load("app/admin/league-manager/live/LeagueLiveAttendanceEditor.tsx", { "@/components/SearchablePlayerSelect": playerSelectMock });
 const scoreHelpers = load("app/admin/league-manager/live/leagueRoundScores.ts");
 const scoreReviewModule = load("app/admin/league-manager/live/LeagueRoundScoreReview.tsx", { "./leagueRoundScores": scoreHelpers });
-const savedScoresModule = load("app/admin/league-manager/live/LeagueSavedRoundScores.tsx", { "./leagueRoundScores": scoreHelpers, "./LeagueRoundScoreReview": scoreReviewModule });
+const correctionModule = load("app/admin/league-manager/live/leagueScoreCorrection.ts", { "./leagueRoundScores": scoreHelpers });
+const correctionDialog = load("app/admin/league-manager/live/LeagueScoreCorrectionDialog.tsx", {
+  "./leagueScoreCorrection": correctionModule,
+  "@/components/interaction/InteractionDialog": { InteractionDialog: ({ title, children, actions }) => React.createElement("dialog", { open: true }, title, children, actions) },
+});
+const savedScoresModule = load("app/admin/league-manager/live/LeagueSavedRoundScores.tsx", { "./leagueRoundScores": scoreHelpers, "./LeagueRoundScoreReview": scoreReviewModule, "./LeagueScoreCorrectionDialog": correctionDialog });
 const Panel = load("app/admin/league-manager/live/LeagueLiveRoundPanel.tsx", {
+  "./leagueRoundScores": scoreHelpers, "./leagueScoreCorrection": correctionModule,
   "./LeagueRoundScoreReview": scoreReviewModule,
   "./LeagueSavedRoundScores": savedScoresModule,
   "./LeagueLiveGameEditor": gameEditorModule,
@@ -77,6 +83,8 @@ const session = { id: "session-a", club_id: "club-a", league_name: leagueName, w
 const newPlayer = { id: 5, name: "Taylor", rating: 1300 };
 let tree, requests = [], published = false, losePublishResponse = false;
 let publishEvidence = value => value;
+const correctedScores = new Map();
+let planError = false;
 const rendered = () => JSON.stringify(tree.toJSON());
 const text = node => node.children.map(child => typeof child === "string" ? child : text(child)).join("");
 const button = label => tree.root.findAllByType("button").find(node => text(node) === label);
@@ -93,7 +101,7 @@ async function clickAria(label) {
   await act(async () => { await found.props.onClick(); });
 }
 async function mount(overrides = {}) {
-  requests = []; published = false;
+  requests = []; published = false; correctedScores.clear();
   await act(async () => { tree = create(React.createElement(Panel, { ...props, ...overrides })); });
 }
 const response = payload => ({ ok: true, status: 200, json: async () => structuredClone(payload) });
@@ -121,15 +129,20 @@ global.fetch = async (url, options = {}) => {
   if (pathname === `${base}/live-sessions/session-a`) {
     const games = requests.find(request => request.path.endsWith("/submit"))?.body.matches || [];
     const ids = games.map((game, index) => 101 + index);
-    const round = { round_number: 1, status: "submitted", match_date: "2026-10-16",
+    const round = { round_number: 1, status: "submitted", preview_json: preview, match_date: "2026-10-16",
       submitted_match_count: ids.length, submitted_match_ids: ids, score_readback_status: "current",
-      matches_json: games.map((game, index) => ({ ...game, official_match_id: ids[index] })) };
+      matches_json: games.map((game, index) => ({ ...game, official_match_id: ids[index], official_row_version: 1, ...correctedScores.get(ids[index]) })) };
     const operation = { id: "operation-a", idempotency_key: "league-live-score:session-a:1", round_number: 1,
       status: "completed", attempt_count: 1, published_match_ids: ids };
     return response(publishEvidence({ ok: true, session, courts, rounds: published ? [round] : [],
       publish_operations: published ? [operation] : [] }));
   }
-  if (pathname === `${base}/live-sessions/session-a/rounds/1/plan`) return response({ ok: true, operation_key: "movement-v1", next_courts: courts, bench: [], movement: { rows: [], next_round: 2, applied: false }, next_roster: roster });
+  if (pathname === "/admin/clubs/club-a/match-log/edits" && options.method === "PATCH") {
+    for (const patch of body.patches) correctedScores.set(patch.id, { score_t1: patch.score_t1, score_t2: patch.score_t2, official_row_version: 2 });
+    return response({ ok: true, operation_id: "edit-a", operation_status: "succeeded", mode: "applied_and_replayed" });
+  }
+  if (pathname.endsWith("/rounds/1/plan") && planError) throw new Error("Planning is temporarily unavailable.");
+  if (pathname === `${base}/live-sessions/session-a/rounds/1/plan`) return response({ ok: true, next_round: 2, operation_key: "movement-v1", next_courts: courts, bench: [], movement: { rows: [], next_round: 2, applied: false }, next_roster: roster });
   throw new Error(`Unexpected request ${options.method || "GET"} ${url}`);
 };
 
@@ -228,6 +241,30 @@ global.fetch = async (url, options = {}) => {
   assert.equal(courtsNavigation.props.disabled, true, "Official rounds must not expose court editing");
   await act(async () => courtsNavigation.props.onClick());
   assert.equal(tree.root.findAllByType(CourtRosterEditor).length, 0, "Navigation guards must keep the editor closed after publication");
+  // Correct an official score directly on the next-round board.
+  await click("Correct a published score");
+  await click("Correct this court’s scores");
+  const swap = () => tree.root.findByType("dialog").findAllByType("button").find(node => text(node) === "Swap scores");
+  await act(async () => swap().props.onClick());
+  await click("Save correction");
+  assert.match(rendered(), /Review the updated Round 2 court board/);
+  const correction = requests.filter(request => request.path.endsWith("/match-log/edits")).at(-1);
+  assert.deepEqual(correction.body.patches, [{ id: 101, score_t1: 7, score_t2: 11 }]);
+  assert.deepEqual(requests.filter(request => request.path.endsWith("/plan")).at(-1).body.matches.map(row => [row.score_t1, row.score_t2]), [[7, 11], [11, 7], [11, 7]]);
+  assert.equal(tree.root.findAllByType(ConfirmAction).find(node => node.props.triggerLabel === "Apply movement and continue").props.disabled, false);
+  assert.equal(requests.filter(request => request.path.endsWith("/submit")).length, 1);
+
+  // Saving and refreshing the preview are independent. Recover a failed plan without another edit.
+  await click("Correct a published score");
+  await click("Correct this score");
+  await act(async () => swap().props.onClick());
+  planError = true;
+  await click("Save correction");
+  assert.match(rendered(), /scores saved.*Planning is temporarily unavailable/);
+  assert.equal(tree.root.findAllByType(ConfirmAction).find(node => node.props.triggerLabel === "Apply movement and continue").props.disabled, true);
+  planError = false;
+  await click("Validate board changes");
+  assert.equal(requests.filter(request => request.path.endsWith("/match-log/edits")).length, 2);
   // A transient saved-session read failure must not look like a new setup or
   // expose any editing action. Retry restores the authoritative published phase.
   await act(async () => tree.root.findAllByType("button").find(node => /Step 1Setup/.test(text(node))).props.onClick());
@@ -244,6 +281,24 @@ global.fetch = async (url, options = {}) => {
   assert.match(rendered(), /scores are official/);
   assert.equal(requests.filter(request => request.method !== "GET" && !request.path.endsWith("/plan")).length,
     writesBeforeRetry, "Reloading must not republish scores or modify the saved session");
+  // Resume Round 2, enter a partial score, and correct Round 1 while play is underway.
+  publishEvidence = value => ({ ...value, session: { ...value.session, current_round: 2 },
+    rounds: value.rounds.map(round => ({ ...round, operation_key: "movement-applied" })),
+    courts: [...courts, ...courts.map(court => ({ ...court, round_number: 2 }))] });
+  await act(async () => tree.root.findAllByType("button").find(node => /Step 1Setup/.test(text(node))).props.onClick());
+  await click("Retry selected session");
+  const inProgress = () => tree.root.findAllByType("input").find(node => /Team 1 score/.test(node.props["aria-label"] || ""));
+  await act(async () => inProgress().props.onChange({ target: { value: "6" } }));
+  const plansBefore = requests.filter(request => request.path.endsWith("/plan")).length;
+  await click("Correct a published score");
+  await click("Correct this score");
+  await act(async () => swap().props.onClick());
+  await click("Save correction");
+  assert.match(rendered(), /4. Score Entry with Review/);
+  assert.equal(inProgress().props.value, "6");
+  assert.equal(requests.filter(request => request.path.endsWith("/plan")).length, plansBefore);
+  assert.equal(requests.filter(request => request.path.endsWith("/submit")).length, 1);
+  publishEvidence = value => value;
   await act(async () => tree.unmount());
 
   // A one-game staff substitution and unfinished game serialize exact people,
@@ -330,6 +385,10 @@ global.fetch = async (url, options = {}) => {
   await act(async () => lateArrival.props.onValueChange("5"));
   await click("Add player");
   await click("Load court board");
+  await click("Correct a published score");
+  await click("Correct this score");
+  await act(async () => swap().props.onClick());
+  await click("Save correction");
   const attendanceRequest = requests.filter(request => request.path.endsWith("/rounds/1/plan")).at(-1).body;
   assert.deepEqual(attendanceRequest.roster_change.active_player_ids, [1, 2, 3, 5]);
   assert.deepEqual(attendanceRequest.roster_change.players, [{ player_id: 5, player_name: "Taylor", rating: 1300 }]);
