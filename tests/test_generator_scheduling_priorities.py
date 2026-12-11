@@ -54,20 +54,78 @@ def test_arrivals_completing_the_opening_round_recover_the_full_normal_rotation(
     assert_exact(event, ids)
 
 
-def test_later_arrival_can_recover_compatible_history_without_rewriting_games():
+def save_round(event, number):
+    row = event["rounds"][number - 1]
+    return engine.save_generator_round(event, round_number=number, scores=[
+        {"match_id": match["id"], "score_a": 11, "score_b": 7} for match in row["matches"]
+    ])
+
+
+@pytest.mark.parametrize("courts", [0, 2])
+def test_ninth_player_after_three_rounds_uses_both_courts_and_rotates_one_bye(courts):
     event = engine.start_generator_event(engine.create_generator_preview(
         generator_kind="round_robin", play_format="doubles", title="Later arrival",
-        participant_names=[str(i) for i in range(1, 9)], total_rounds=7))
-    for _ in range(2):
-        row=event["rounds"][event["currentRoundNumber"]-1]
-        event=engine.save_generator_round(event, round_number=row["number"], scores=[
-            {"match_id":m["id"],"score_a":11,"score_b":7} for m in row["matches"]])
-        event=engine.advance_generator_event(event)
-    original=deepcopy(event["rounds"][:3])
-    event=engine.mutate_generator_roster(event, action="add", name="Nine")
+        participant_names=[str(i) for i in range(1, 9)], total_rounds=7, court_count=courts))
+    for number in (1, 2):
+        event = engine.advance_generator_event(save_round(event, number))
+    event["rounds"][2]["matches"][0]["scoreA"] = 5
+    original = deepcopy(event["rounds"][:3])
+    event = engine.mutate_generator_roster(event, action="add", name="Nine")
     assert event["rounds"][:3] == original
-    assert event["perfectRotation"] is True
-    assert_exact(event, [p["id"] for p in event["participants"]])
+    assert not event["perfectRotation"]
+    ids = {p["id"] for p in event["participants"]}
+    byes = []
+    for number in range(4, 14):
+        event = json.loads(json.dumps(save_round(event, number - 1)))
+        saved = deepcopy(event["rounds"][:number - 1])
+        if number == 5:
+            event = engine.select_generator_round(event, round_number=number)
+        else:
+            event = engine.advance_generator_event(event)
+        assert event["rounds"][:number - 1] == saved
+        assert event["currentRoundNumber"] == number
+        row = event["rounds"][number - 1]
+        assert len(row["matches"]) == 2
+        playing = [pid for game in row["matches"] for side in (game["sideA"], game["sideB"]) for pid in side]
+        assert len(playing) == len(set(playing)) == 8
+        assert row["byeParticipantIds"] == list(ids - set(playing))
+        byes.extend(row["byeParticipantIds"])
+    assert byes[0] != "p-new-1"
+    assert set(byes[:9]) == ids
+    assert byes[8] != byes[9]
+
+
+@pytest.mark.parametrize("action", ["advance", "select"])
+def test_loaded_underfilled_rotation_recovers_at_normal_navigation(action):
+    event = engine.start_generator_event(engine.create_generator_preview(
+        generator_kind="round_robin", play_format="doubles", title="Loaded rotation",
+        participant_names=[str(i) for i in range(8)], total_rounds=7))
+    event = engine.mutate_generator_roster(event, action="add", name="Ninth")
+    assert event["perfectRotation"]
+    ids = [p["id"] for p in event["participants"]]
+    assert_exact(event, ids)
+    # Older sessions could have exact pair coverage spread over half-empty rounds.
+    sparse = [event["rounds"][0]]
+    for row in event["rounds"][1:]:
+        for match in row["matches"]:
+            number = len(sparse) + 1
+            playing = match["sideA"] + match["sideB"]
+            single_game = dict(match, id=f"r{number}-c1", court=1, round=number)
+            sparse.append(dict(row, number=number, matches=[single_game],
+                               byeParticipantIds=[pid for pid in ids if pid not in playing],
+                               formatCounts={"doubles": 1, "singles": 0}))
+    event.update(rounds=sparse, totalRounds=len(sparse), fixedScheduleRoundCount=len(sparse))
+    assert_exact(event, ids)
+    event = json.loads(json.dumps(save_round(event, 1)))
+    saved = deepcopy(event["rounds"][0])
+    event = (engine.advance_generator_event(event) if action == "advance"
+             else engine.select_generator_round(event, round_number=2))
+    assert event["rounds"][0] == saved
+    assert event["currentRoundNumber"] == 2
+    assert len(event["rounds"][1]["matches"]) == 2
+    assert len(event["rounds"][1]["byeParticipantIds"]) == 1
+    assert "p-new-1" not in event["rounds"][1]["byeParticipantIds"]
+    assert all(row.get("generationPending") or len(row["matches"]) == 2 for row in event["rounds"][1:])
 
 
 @pytest.mark.parametrize("count", [8, 9, 12, 16])
