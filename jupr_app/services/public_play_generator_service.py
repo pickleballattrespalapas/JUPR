@@ -21,6 +21,7 @@ from jupr_app.domain.adaptive_play_engine import (
     generator_event_standings,
     schedule_export_rows,
 )
+from jupr_app.domain.player_aliases import public_player_name
 from jupr_app.services.generator_compute import (
     advance_generator_event,
     create_generator_preview,
@@ -270,10 +271,12 @@ def _player_ids_for_names(
     linked_ids = sorted({player_id for player_id in ids if player_id is not None})
     if not linked_ids:
         return []
+    if len(linked_ids) != sum(player_id is not None for player_id in ids):
+        raise PublicPlayGeneratorError("A club profile cannot occupy two places in this roster.")
     try:
         rows = _safe_rows(
             supabase.table("players")
-            .select("id,name,club_id,active,inactive_at")
+            .select("id,name,public_alias,club_id,active,inactive_at")
             .eq("club_id", str(club_id))
             .in_("id", linked_ids)
             .execute()
@@ -285,7 +288,9 @@ def _player_ids_for_names(
         if player_id is None:
             continue
         row = by_id.get(int(player_id))
-        if row is None or _clean(row.get("name")).casefold() != name.casefold():
+        if row is None or name.casefold() not in {
+            _clean(row.get("name")).casefold(), _clean(public_player_name(row)).casefold()
+        }:
             raise PublicPlayGeneratorError(f"Choose {name} from the player list again.")
     return ids
 

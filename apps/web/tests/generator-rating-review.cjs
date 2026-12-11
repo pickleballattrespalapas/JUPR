@@ -21,7 +21,8 @@ function load(name) {
   if (mocks[name]) return mocks[name];
   if (!name.startsWith('@/')) return require(name);
   if (cache.has(name)) return cache.get(name);
-  const file = path.join(root,name.slice(2)+'.tsx');
+  const base = path.join(root,name.slice(2));
+  const file = fs.existsSync(base+'.tsx') ? base+'.tsx' : base+'.ts';
   const code = ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
   const module = {exports:{}};
   new Function('require','module','exports',code)(load,module,module.exports);

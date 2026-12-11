@@ -68,7 +68,7 @@ const reply = (body, status = 200) => ({ ok: status < 400, status, json: async (
     await act(async () => button(tree, "Add").props.onClick());
   }
   await act(async () => tree.root.findByType("textarea").props.onChange({ target: { value: names.join("\n") } }));
-  assert.match(text(tree.toJSON()), /2 chosen from the club list · 3 entered manually/);
+  assert.match(text(tree.toJSON()), /2 linked to club profiles · 3 unlinked/);
   assert.equal(button(tree, "Preview matchups").props.disabled, false);
 
   failure = reply({ detail: "Choose Jose from the player list again." }, 400);
@@ -91,6 +91,58 @@ const reply = (body, status = 200) => ({ ok: status < 400, status, json: async (
   assert.equal(storage.get("public-generator-edit:club:mixed-roster"), "organizer-token");
   await act(async () => tree.unmount());
   console.log("PASS public mixed roster: club search + manual names, actionable validation, private server errors, preview and start.");
+
+  for (const file of ["@/app/clubs/[clubSlug]/play-generators/PublicGeneratorWorkspace", "@/app/admin/play-generators/GeneratorWorkspace"]) {
+    storage.clear();
+    const Setup = load(file).default;
+    const props = { apiBase: "https://api.test", clubId: "club", generatorKind: "round_robin", status: { enabled: true, writes_enabled: true } };
+    const directory = ["Rosa Peña", "Morgan Reed", "Casey Lane", "Dana Wood", "Lee Snow", "Kai Fox", "Jamie Vale", "Casey Lane"];
+    const players = directory.map((name, index) => ({ name, id: index + 1 }));
+    let finishDirectory;
+    const sent = [];
+    global.fetch = async (url, options = {}) => {
+      if (url.includes("/players?") || url.includes("/players/roster?")) {
+        if (url.includes("offset=0")) return reply({ players: players.slice(0, 5), pagination: { has_more: true } });
+        return new Promise(resolve => { finishDirectory = () => resolve(reply({ players: players.slice(5) })); });
+      }
+      if (!options.body) return reply({ sessions: [] });
+      sent.push(JSON.parse(options.body));
+      return url.endsWith("/preview") ? reply({ preview }) : reply({ session: { session_key: "pasted", current_round_number: 1 }, edit_token: "test" });
+    };
+    await act(async () => { tree = create(React.createElement(Setup, props)); });
+    const field = () => tree.root.findByType("textarea");
+    const enter = value => act(async () => field().props.onChange({ target: { value } }));
+    const raw = "  rosa pena,  Morgna Reed\nCasey Lane\nDana Wood\nLee Snow\nKai Fox\nJamie Vale\nGuest Rowan\n";
+    await act(async () => field().props.onFocus());
+    await enter(raw);
+    assert.match(text(tree.toJSON()), /0 linked to club profiles · 8 unlinked/);
+    await act(async () => finishDirectory());
+    assert.match(text(tree.toJSON()), /5 linked to club profiles · 3 unlinked/);
+    assert.equal(field().props.value, raw, "Directory results do not change the active text or its delimiters");
+    await act(async () => field().props.onBlur());
+    const canonical = raw.replace("rosa pena", "Rosa Peña");
+    assert.equal(field().props.value, canonical);
+    assert.match(text(tree.root.findByProps({ "aria-label": "Profile matches for Guest Rowan" })), /No close profile match/);
+    await enter(canonical + "Rosa Pena");
+    assert.equal(button(tree, "Already in lineup Rosa Peña").props.disabled, true, "An accent variant cannot reuse an occupied identity");
+    await enter(canonical.replace("Dana Wood", "Dana Woo"));
+    assert.match(text(tree.toJSON()), /4 linked to club profiles · 4 unlinked/, "Editing a linked name discards its former ID");
+    await enter(canonical);
+    await act(async () => button(tree, "Link Morgan Reed").props.onClick());
+    assert.ok(button(tree, "Link Casey Lane (#3)"));
+    assert.equal(tree.root.findByProps({ "aria-label": "View Casey Lane profile #8" }).props.href, "/clubs/club/players/8");
+    await act(async () => button(tree, "Link Casey Lane (#8)").props.onClick());
+    assert.match(text(tree.toJSON()), /7 linked to club profiles · 1 unlinked/);
+    await act(async () => button(tree, "Preview matchups").props.onClick());
+    await act(async () => button(tree, "Start unrated session").props.onClick());
+    assert.equal(sent.length, 2);
+    for (const body of sent) {
+      assert.deepEqual(body.participant_names, [...directory.slice(0, 7), "Guest Rowan"]);
+      assert.deepEqual(body.participant_player_ids, { "Rosa Peña": 1, "Morgan Reed": 2, "Casey Lane": 8, "Dana Wood": 4, "Lee Snow": 5, "Kai Fox": 6, "Jamie Vale": 7 });
+    }
+    await act(async () => tree.unmount());
+  }
+  console.log("PASS pasted and edited lineups: full directory, exact and accented names, transposed letters, same-name profiles, duplicate slots, mixed guests, ordered preview/start IDs.");
 
   // Exercise actual preview/start requests in both workspaces. Mixed-format and
   // ladder allocations remain explicit; ordinary Round-Robins stay automatic.
