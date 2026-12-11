@@ -152,11 +152,11 @@ const change = async (node, value) => act(async () => node.props.onChange({targe
         await change(tree.root.findByProps({placeholder: "Type at least 2 letters, then add a player"}), player.name);
         await act(async () => button(tree, "Add").props.onClick());
       }
-      const original = ["Player 1", "New Player", "Player 2", "Player Four", "Player 3"].join("\n");
+      const original = ["Player 1", "New Player", "Player 2", "Player Fuor", "Player 3"].join("\n");
       await change(tree.root.findByType("textarea"), original);
       assert.equal(button(tree, "Preview matchups").props.disabled, true);
       assert.doesNotMatch(text(tree.toJSON()), /Ready with 5 players/);
-      assert.match(text(tree.toJSON()), /Still to link: New Player, Player Four/);
+      assert.match(text(tree.toJSON()), /3 linked to club profiles · 2 unlinked/);
       assert.equal(button(tree, "Create new player").props.disabled, false, "Typed names can be created in a full lineup");
       await act(async () => button(tree, "Create new player").props.onClick());
       assert.equal(tree.root.findByProps({"aria-label":"New player name for this lineup"}).props.value, "New Player");
@@ -172,15 +172,9 @@ const change = async (node, value) => act(async () => node.props.onChange({targe
       }
       assert.equal(tree.root.findByType("textarea").props.value, original, "Creation preserves all five names and their order");
       assert.equal(button(tree, "Preview matchups").props.disabled, true, "The other typed player still needs linking");
-      if (scenario === "full_duplicate") {
-        await act(async () => button(tree, "Create new player").props.onClick());
-        assert.equal(tree.root.findByProps({"aria-label":"New player name for this lineup"}).props.value, "Player Four");
-        await act(async () => button(tree, "Use Pláyer Four").props.onClick());
-      } else {
-        await change(tree.root.findByProps({placeholder: "Type at least 2 letters, then add a player"}), "Player Four");
-        assert.equal(button(tree, "Link player").props.disabled, false);
-        await act(async () => button(tree, "Link player").props.onClick());
-      }
+      const suggestion = button(tree, "Link Pláyer Four");
+      assert.equal(suggestion.props.disabled, false);
+      await act(async () => suggestion.props.onClick());
       assert.equal(button(tree, "Preview matchups").props.disabled, false);
       assert.equal(button(tree, "Create new player").props.disabled, true, "A fully linked lineup cannot add a sixth player");
       await act(async () => button(tree, "Preview matchups").props.onClick());

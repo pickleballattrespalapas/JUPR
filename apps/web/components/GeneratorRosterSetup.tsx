@@ -1,6 +1,9 @@
 "use client";
 
 import { fetchAllPublicPlayers, matchesPlayerSearch, playerSearchKey } from "@/lib/playerSearch";
+import { indexRosterProfiles, matchRosterProfiles, normalizeRosterName } from "@/lib/generatorRosterMatching";
+
+export { normalizeRosterName } from "@/lib/generatorRosterMatching";
 
 import CourtReserveRosterImport from "@/components/CourtReserveRosterImport";
 import GeneratorRatingReview from "@/components/GeneratorRatingReview";
@@ -28,9 +31,7 @@ type DirectoryPlayer = {
   is_active?: boolean | null;
 };
 
-type DirectoryResponse = {
-  players?: DirectoryPlayer[];
-};
+const emptyDirectory: DirectoryPlayer[] = [];
 
 type Props = {
   apiBase: string | null;
@@ -83,10 +84,6 @@ const secondaryButton = {
 
 function apiUrl(apiBase: string, path: string): string {
   return `${apiBase.replace(/\/$/, "")}${path}`;
-}
-
-export function normalizeRosterName(value: string): string {
-  return String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 export function rosterNamesFromText(text: string): string[] {
@@ -316,8 +313,20 @@ export default function GeneratorRosterSetup({
   const [requestedRatings, setRequestedRatings] = useState<Record<string, string>>({});
   const [ratingsReady, setRatingsReady] = useState(false);
   const [playerSearch, setPlayerSearch] = useState("");
-  const [directoryPlayers, setDirectoryPlayers] = useState<DirectoryPlayer[]>([]);
-  const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState<string | null>(null);
+  const publicClubSlug = clubKey.replace(/_/g, "-");
+  const directorySource = useMemo(() => apiBase ? {
+    url: apiUrl(apiBase, creationClubId && ratingReviewAccessToken
+      ? `/admin/clubs/${encodeURIComponent(creationClubId)}/players/roster`
+      : `/clubs/${encodeURIComponent(publicClubSlug)}/players?status=all&sort=name`),
+    token: ratingReviewAccessToken
+  } : null, [apiBase, creationClubId, ratingReviewAccessToken, publicClubSlug]);
+  const [directory, setDirectory] = useState<{ source: typeof directorySource; players: DirectoryPlayer[]; error?: string } | null>(null);
+  const currentDirectory = directory?.source === directorySource ? directory : null;
+  const directoryReady = Boolean(currentDirectory && !currentDirectory.error);
+  const directoryPlayers = currentDirectory?.players ?? emptyDirectory;
+  const directoryError = currentDirectory?.error;
+  const [directoryAttempt, setDirectoryAttempt] = useState(0);
   const [pickerMessage, setPickerMessage] = useState<string | null>(null);
 
   const participantNames = useMemo(
@@ -345,7 +354,6 @@ export default function GeneratorRosterSetup({
   useEffect(() => {
     onRatingReviewReadyChange?.(!ratedSetup || (!manualCount && (!canReviewRatings || ratingsReady)));
   }, [ratedSetup, manualCount, canReviewRatings, ratingsReady, onRatingReviewReadyChange]);
-  const publicClubSlug = clubKey.replace(/_/g, "-");
   const maximumDoublesCourts = Math.max(1, Math.floor((targetCount - 2) / 4));
   const maximumSinglesCourts = Math.max(1, Math.floor((targetCount - 4) / 2));
 
@@ -368,21 +376,41 @@ export default function GeneratorRosterSetup({
   ]);
 
   useEffect(() => {
-    if (!apiBase) return;
+    if (!directorySource) return;
     const controller = new AbortController();
-    setDirectoryError(null);
-    setDirectoryPlayers([]);
     void fetchAllPublicPlayers<DirectoryPlayer>(
-      apiUrl(apiBase, creationClubId && ratingReviewAccessToken
-        ? `/admin/clubs/${encodeURIComponent(creationClubId)}/players/roster`
-        : `/clubs/${encodeURIComponent(publicClubSlug)}/players?status=all&sort=name`), controller.signal, ratingReviewAccessToken
+      directorySource.url, controller.signal, directorySource.token
     ).then(players => {
-      if (!controller.signal.aborted) setDirectoryPlayers(players);
+      if (!controller.signal.aborted) setDirectory({ source: directorySource, players });
     }).catch(() => {
-      if (!controller.signal.aborted) setDirectoryError("Player search isn’t available right now. You can still type names below.");
+      if (!controller.signal.aborted) setDirectory({
+        source: directorySource, players: [], error: "Couldn’t load club profiles. You can keep entering names."
+      });
     });
     return () => controller.abort();
-  }, [apiBase, publicClubSlug, creationClubId, ratingReviewAccessToken]);
+  }, [directorySource, directoryAttempt]);
+
+  const profileIndex = useMemo(() => indexRosterProfiles(directoryPlayers), [directoryPlayers]);
+  const { automatic, review } = useMemo(
+    () => matchRosterProfiles(participantNames, linkedPlayerIds, profileIndex),
+    [participantNames, linkedPlayerIds, profileIndex]
+  );
+  useEffect(() => {
+    if (rosterLocked || !directoryReady || !automatic.size) return;
+    const nextLinks = { ...linkedPlayerIds };
+    for (const [key, profile] of automatic) {
+      delete nextLinks[key];
+      nextLinks[normalizeRosterName(profile.name)] = profile.id;
+    }
+    // Preview and start validate directory spellings. Keep delimiters and blank lines intact.
+    const nextText = participantText.replace(/[^,\r\n]+/g, part => {
+      const profile = automatic.get(normalizeRosterName(part));
+      return profile ? part.replace(part.trim(), () => profile.name) : part;
+    });
+    if (nextText !== participantText) onParticipantTextChange(nextText);
+    onLinkedPlayerIdsChange(nextLinks);
+    onInvalidate();
+  }, [automatic, linkedPlayerIds, participantText, rosterLocked, directoryReady, onParticipantTextChange, onLinkedPlayerIdsChange, onInvalidate]);
 
   const filteredPlayerOptions = useMemo(() => {
     const query = normalizeRosterName(playerSearch);
@@ -420,6 +448,7 @@ export default function GeneratorRosterSetup({
   }
 
   function changeParticipantText(nextText: string): void {
+    setEditingText(current => current === null ? null : nextText);
     const nextNames = rosterNamesFromText(nextText);
     const nextNameSet = new Set(nextNames.map(normalizeRosterName));
     const nextLinks = Object.fromEntries(
@@ -470,7 +499,9 @@ export default function GeneratorRosterSetup({
     const payload = await response.json() as { player?: DirectoryPlayer };
     if (!payload.player || Number(payload.player.id) !== playerId) throw new Error("Could not confirm the player's profile.");
     const player = payload.player;
-    setDirectoryPlayers(current => [...current.filter(row => Number(row.id) !== playerId), player]);
+    setDirectory(current => current?.source === directorySource
+      ? { ...current, players: [...current.players.filter(row => Number(row.id) !== playerId), player] }
+      : current);
     if (!addCurrentPlayer(player, lineupName)) throw new Error("This club profile could not be linked to the lineup. Check the selected name before continuing.");
   }
 
@@ -617,7 +648,7 @@ export default function GeneratorRosterSetup({
         </label>
         {playerSearch.trim().length < 2 ? (
           <p style={{ margin: 0, color: "#64748b", fontSize: "0.9rem" }}>
-            {moneyballOnly || fixedPlayerCount ? "Choose club players or create a new player with a starting level before previewing Moneyball." : "Search the club player list, or type names directly below."}
+            You can also paste or type the lineup below. Exact names link automatically.
           </p>
         ) : filteredPlayerOptions.length ? (
           <div style={{ display: "grid", gap: "0.4rem" }}>
@@ -664,7 +695,11 @@ export default function GeneratorRosterSetup({
         )}
         {directoryError ? (
           <p style={{ margin: 0, color: "#b45309", fontSize: "0.9rem" }}>
-            {directoryError}
+            {directoryError}{" "}
+            <button type="button" style={secondaryButton} onClick={() => {
+              setDirectory(null);
+              setDirectoryAttempt(attempt => attempt + 1);
+            }}>Retry player search</button>
           </p>
         ) : null}
       </div>
@@ -681,9 +716,6 @@ export default function GeneratorRosterSetup({
           /> : <p style={{ margin: 0 }}>
             <a href="/admin/login" target="_blank" rel="noreferrer">Sign in as club staff to create a new player</a>, then return to this lineup.
           </p>}
-          {needsPlayerProfiles ? <p style={{ margin: "0.5rem 0 0", color: "#b45309" }}>
-            Still to link: {unlinkedNames.join(", ")}. Search and choose Link player for an existing profile, or use Create new player. These names already have places in your lineup.
-          </p> : null}
           {participantNames.length >= targetCount && !manualCount && !creationPending ? <small style={{ display: "block", marginTop: 6 }}>Remove a player or increase the player count to make room for someone new.</small> : null}
         </div>
       ) : null}
@@ -702,7 +734,7 @@ export default function GeneratorRosterSetup({
             if (selected.some(player => !player)) throw new Error("The club list changed. Refresh before importing.");
             const names = selected.map(player => player!.name);
             if (new Set(names.map(normalizeRosterName)).size !== names.length) throw new Error("These club profiles have the same display name. Resolve the name conflict before adding both to this generator.");
-            if (additionalPlayers.length) setDirectoryPlayers([...availablePlayers.values()]);
+            if (additionalPlayers.length && directoryReady) setDirectory({ source: directorySource, players: [...availablePlayers.values()] });
             onParticipantTextChange(names.join("\n"));
             onLinkedPlayerIdsChange(Object.fromEntries(selected.map(player => [normalizeRosterName(player!.name), Number(player!.id)])));
             onTargetCountChange(Math.max(minimumPlayers, playerIds.length));
@@ -714,26 +746,48 @@ export default function GeneratorRosterSetup({
           apiBase={apiBase!} clubId={creationClubId!} accessToken={ratingReviewAccessToken!} playerIds={reviewPlayerIds}
           playFormat={playFormat} requestedRatings={requestedRatings} disabled={rosterLocked}
           onReady={setRatingsReady} onConfirmed={onInvalidate} /> : <p>Before rated play, a club administrator must confirm starting estimates for players with no rated history. Players with rated history use their calculated JUPR.</p>}
-        {manualCount > 0 ? <p role="status">Choose club profiles for {unlinkedNames.join(", ")} before rated play.</p> : null}
       </div> : null}
 
       <label style={{ display: "grid", gap: "0.25rem", fontWeight: 700 }}>
         Players ({participantNames.length} of {targetCount})
         <textarea
           disabled={rosterLocked}
-          value={participantText}
+          value={editingText ?? participantText}
+          onFocus={() => setEditingText(participantText)}
           onChange={(event) => changeParticipantText(event.target.value)}
+          onBlur={() => setEditingText(null)}
           rows={Math.min(14, Math.max(7, targetCount))}
           placeholder="One player per line, in starting order"
           style={inputStyle}
         />
       </label>
+      {directorySource && !currentDirectory && manualCount > 0 ? <span role="status">Looking up club profiles…</span> : null}
+      {directoryReady && review.length > 0 ? <div style={{ display: "grid", gap: "0.6rem" }}>
+        {review.map(({ name, candidates }) => (
+          <div key={name} role="group" aria-label={`Profile matches for ${name}`}
+            style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            <strong>{name}</strong>
+            {candidates.length ? candidates.map(profile => {
+              const taken = participantNames.some(entry => entry !== name && (
+                Number(linkedPlayerIds[normalizeRosterName(entry)]) === profile.id
+                || normalizeRosterName(entry) === normalizeRosterName(profile.name)
+              ));
+              const sameName = (profileIndex.byName.get(profile.key)?.length || 0) > 1;
+              return <span key={profile.id}><button type="button" disabled={rosterLocked || taken} style={secondaryButton}
+                onClick={() => addCurrentPlayer(profile, name)}>
+                {taken ? "Already in lineup" : "Link"} {profile.name}{sameName ? ` (#${profile.id})` : ""}
+              </button>{sameName ? <>{" "}<a href={`/clubs/${encodeURIComponent(publicClubSlug)}/players/${profile.id}`}
+                target="_blank" rel="noreferrer" aria-label={`View ${profile.name} profile #${profile.id}`}>View profile</a></> : null}</span>;
+            }) : <span>No close profile match</span>}
+          </div>
+        ))}
+      </div> : null}
       <div>
         <p style={{ margin: 0, color: exactCount && !needsPlayerProfiles ? "#166534" : "#b45309", fontWeight: 700 }}>
           {countMessage}
         </p>
-        <p style={{ margin: "0.25rem 0 0", color: "#64748b", fontSize: "0.9rem" }}>
-          {linkedCount} chosen from the club list · {manualCount} entered manually. {moneyballOnly || fixedPlayerCount ? "The order below sets the fixed Moneyball schedule." : "The order below sets the starting order and who gets the first bye."}
+        <p role="status" style={{ margin: "0.25rem 0 0", color: "#64748b", fontSize: "0.9rem" }}>
+          {linkedCount} linked to club profiles · {manualCount} unlinked. {moneyballOnly || fixedPlayerCount ? "The lineup order sets the fixed Moneyball schedule." : "The lineup order sets the starting order and who gets the first bye."}
         </p>
         {pickerMessage ? (
           <p role="status" aria-live="polite" style={{ margin: "0.25rem 0 0", color: "#1d4ed8" }}>

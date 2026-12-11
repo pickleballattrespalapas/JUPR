@@ -145,6 +145,21 @@ def test_mixed_roster_still_rejects_missing_cross_club_and_mismatched_profiles(i
         )
 
 
+def test_public_directory_alias_can_link_once_in_its_original_roster_slot():
+    supabase = FakeSupabase()
+    supabase.db["players"] = [{"id": 101, "club_id": "club", "name": "Staff Name", "public_alias": "Court Name"}]
+    setup = dict(club_id="club", generator_kind="round_robin", play_format="doubles",
+                 title="Roster", participant_names=["Guest A", "Court Name", "Guest B", "Guest C"],
+                 total_rounds=3, court_count=1)
+    preview = preview_public_play_generator(supabase, **setup, participant_player_ids={"Court Name": 101})["preview"]
+    assert [(p["name"], p.get("player_id")) for p in preview["participants"]] == [
+        ("Guest A", None), ("Court Name", 101), ("Guest B", None), ("Guest C", None)
+    ]
+    setup["participant_names"][0] = "Staff Name"
+    with pytest.raises(public_play_generator_service.PublicPlayGeneratorError, match="two places"):
+        preview_public_play_generator(supabase, **setup, participant_player_ids={"Court Name": 101, "Staff Name": 101})
+
+
 def test_public_eight_plus_four_preserves_round_and_persists_optional_extra_game():
     supabase = FakeSupabase()
     created = create_public_play_generator_session(
