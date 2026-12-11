@@ -126,12 +126,13 @@ async function main() {
       assert.equal(await page.getByLabel('Round scoring', {exact:false}).inputValue(), 'scored');
       assert.equal(await page.getByLabel('Round scoring', {exact:false}).isDisabled(), mode === 'rated');
       await page.getByRole('textbox', {name:/^Players \(/}).fill(mode === 'rated'
-        ? 'Player 1\nPlayer 2\nPlayer 3\nNew Browser Player'
+        ? 'Player 1\nPlyaer 2\nPlayer 3\nNew Browser Player'
         : 'Player 1\nPlayer 2\nPlayer 3\nPlayer 4');
-      for (let index = 1; index <= (mode === 'rated' ? 3 : 4); index++) {
-        await page.getByLabel('Search club players', {exact:true}).fill(`Player ${index}`);
-        await page.getByRole('button', {name:'Link player', exact:true}).click();
+      if (mode === 'rated') {
+        await page.getByRole('group', {name:'Profile matches for Plyaer 2'})
+          .getByRole('button', {name:'Link Player 2', exact:true}).click();
       }
+      await expectBrowser(page.getByText(mode === 'rated' ? /3 linked to club profiles · 1 unlinked/ : /4 linked to club profiles · 0 unlinked/)).toBeVisible();
       if (mode === 'rated') {
         assert(await page.getByRole('button', {name:'Preview matchups', exact:true}).isDisabled(), 'An unlinked player blocks rated setup');
         await page.getByRole('button', {name:'Create new player for this lineup', exact:true}).click();
