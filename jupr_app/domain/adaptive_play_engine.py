@@ -14,7 +14,7 @@ import itertools
 import json
 import math
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -1935,6 +1935,47 @@ def _fixed_schedule_count(event: dict[str, Any]) -> int:
     return count
 
 
+def _has_live_roster_change(event: dict[str, Any]) -> bool:
+    return any(int(revision.get("effectiveRound") or 1) > 1 or revision.get("action") == "seat_arrivals"
+               for revision in event.get("rosterRevisions") or [])
+
+
+def _playable_live_rotation(event: dict[str, Any], rows: list[dict[str, Any]]) -> bool:
+    """An exact set of partnerships still needs full courts and rotating byes."""
+    if not _has_live_roster_change(event):
+        return True
+    history = _blank_history(event)
+    for row in rows:
+        if row.get("status") == "skipped":
+            continue
+        if row.get("status") == "preview" and not _round_has_any_scores(row):
+            ids = active_participant_ids(event, int(row["number"]))
+            courts = min(len(ids) // 4, int(event.get("courtCount") or len(ids) // 4))
+            if len(_round_matches(row)) != courts:
+                return False
+            byes = set(row.get("byeParticipantIds") or [])
+            playing = set(ids) - byes
+            if not byes.issubset(ids) or len(playing) != courts * 4:
+                return False
+            if byes and playing:
+                counts = _rotation_bye_counts(ids, history)
+                priority = {pid: (pid in history["last_byes"], counts[pid]) for pid in ids}
+                if max(priority[p] for p in byes) > min(priority[p] for p in playing):
+                    return False
+        _update_history_for_generated_round(history, row, "doubles")
+    return True
+
+
+def _recheck_stored_live_rotation(event: dict[str, Any]) -> None:
+    if (event.get("perfectRotation") and not event.get("adaptiveFromRound") and _has_live_roster_change(event)
+            and not event.get("roundRobinHubId") and not is_moneyball(event) and not event.get("playoff")
+            and event.get("generatorKind") == "round_robin" and event.get("playFormat") == "doubles"):
+        count = _fixed_schedule_count(event)
+        fixed_rows = [row for row in event["rounds"] if int(row["number"]) <= count]
+        if not _playable_live_rotation(event, fixed_rows):
+            event.update(perfectRotation=False, adaptiveFromRound=1)
+
+
 def _recover_perfect_rotation(event: dict[str, Any]) -> bool:
     """Recover an exact completion without changing any committed game.
 
@@ -1951,7 +1992,8 @@ def _recover_perfect_rotation(event: dict[str, Any]) -> bool:
         return False
     current = int(event.get("currentRoundNumber") or 1)
     ids = active_participant_ids(event, _effective_roster_round(event))
-    if not perfect_doubles_schedule(ids):
+    template = perfect_doubles_schedule(ids)
+    if not template:
         event["perfectRotation"] = False
         return False
     rows = event.get("rounds") or []
@@ -1963,11 +2005,23 @@ def _recover_perfect_rotation(event: dict[str, Any]) -> bool:
            for row in rows if int(row["number"]) not in protected):
         event["perfectRotation"] = False
         return False
+    courts = min(len(ids) // 4, int(event.get("courtCount") or len(ids) // 4))
+    if _has_live_roster_change(event):
+        # Each player needs n-1 games in an exact rotation. After a late
+        # arrival there may be too few full rounds left to fit their games.
+        remaining = sum(len(round_games) for round_games in template) - len(fixed_games)
+        full_rounds, remainder = divmod(remaining, courts)
+        appearances = Counter(pid for game in fixed_games for side in game for pid in side)
+        if remainder or any(len(ids) - 1 - appearances[pid] > full_rounds for pid in ids):
+            event["perfectRotation"] = False
+            return False
     # Retain a valid existing rotation, including an out-of-order start.
     count = _fixed_schedule_count(event)
+    fixed_rows = [row for row in rows if int(row["number"]) <= count]
     planned = [(m.get("sideA") or m.get("teamA") or [], m.get("sideB") or m.get("teamB") or [])
-               for row in rows if int(row["number"]) <= count for m in _round_matches(row)]
-    if all(number <= count for number in protected) and is_perfect_rotation(ids, planned):
+               for row in fixed_rows for m in _round_matches(row)]
+    if (all(number <= count for number in protected) and is_perfect_rotation(ids, planned)
+            and _playable_live_rotation(event, fixed_rows)):
         event.update(perfectRotation=True, adaptiveFromRound=None)
         return True
     games = find_perfect_completion(ids, fixed_games)
@@ -1981,7 +2035,6 @@ def _recover_perfect_rotation(event: dict[str, Any]) -> bool:
     if len(pool) < free_before_last:
         event["perfectRotation"] = False
         return False
-    courts = min(len(ids) // 4, int(event.get("courtCount") or len(ids) // 4))
     history = _blank_history(event)
     for row in protected.values():
         if row.get("status") != "skipped":
@@ -2043,7 +2096,7 @@ def _recover_perfect_rotation(event: dict[str, Any]) -> bool:
         number += 1
     # Never label a heuristic or partial schedule perfect.
     result_games = [(m["sideA"], m["sideB"]) for row in generated for m in _round_matches(row)]
-    if not is_perfect_rotation(ids, result_games):
+    if not is_perfect_rotation(ids, result_games) or not _playable_live_rotation(event, generated):
         event["perfectRotation"] = False
         return False
     overrides = event.setdefault("rosterByRound", {})
@@ -2068,6 +2121,7 @@ def select_generator_round(event: dict[str, Any], *, round_number: int) -> dict[
     selected = _get_round(next_event, round_number)
     if selected.get("status") not in {"preview", "active", "skipped"}:
         raise ValueError("This round already has results. View or edit its saved scores instead.")
+    _recheck_stored_live_rotation(next_event)
     for row in next_event.get("rounds") or []:
         if row is selected:
             continue
@@ -2131,6 +2185,7 @@ def advance_generator_event(event: dict[str, Any]) -> dict[str, Any]:
             next_round["status"] = "active"
         next_event["currentRoundNumber"] = next_number
         return next_event
+    _recheck_stored_live_rotation(next_event)
     if kind == "round_robin" and next_event.get("rosterRevisions") and not next_event.get("perfectRotation") and not next_event.get("playoff"):
         if _recover_perfect_rotation(next_event):
             total = int(next_event["totalRounds"])
