@@ -983,9 +983,9 @@ def _compile_four_player_team_roster(
     """Compile the durable four-player team model into the canonical roster.
 
     A four-player event is intentionally not sent through the legacy doubles
-    partner compiler.  Only accepted members become public roster members;
-    invited teammate snapshots remain private on the team-registration
-    surface until those teammates accept.
+    partner compiler. Only accepted players belong to the competition roster.
+    Carry invitation names separately for public display, without treating
+    an invitation as a registration or adding it to a draw.
     """
 
     event_id = str(event.get("id") or "")
@@ -1062,6 +1062,7 @@ def _compile_four_player_team_roster(
             ),
         )
         accepted_members: list[dict[str, Any]] = []
+        invited_names: list[str] = []
         source_registration_ids: list[str] = []
         source_selection_ids: list[str] = []
         source_player_ids: list[Any] = []
@@ -1070,6 +1071,8 @@ def _compile_four_player_team_roster(
         for member in durable_members:
             member_status = str(member.get("status") or "").upper()
             if member_status == "INVITED":
+                if member.get("slot") in TEAM_SLOTS:
+                    invited_names.append(str(member.get("display_name_snapshot") or ""))
                 invitee_id = str(member.get("registration_id") or "")
                 if invitee_id:
                     registration = registration_aliases.get(invitee_id, {})
@@ -1157,8 +1160,7 @@ def _compile_four_player_team_roster(
         else:
             roster_status = "REVIEW"
 
-        # A malformed durable team must stay visible to organizers as a
-        # blocker, but never manufacture unaccepted public members.
+        # A malformed team must stay visible to organizers as a blocker.
         if roster_status == "CONFIRMED" and len(accepted_members) != 4:
             roster_status = "REVIEW"
             issues.append(
@@ -1215,6 +1217,14 @@ def _compile_four_player_team_roster(
                 "status": roster_status,
                 "entry_type": "four_player_team",
                 "four_player_team_id": team_id or None,
+                "invited_team_names": invited_names,
+                "awaiting_team_acceptance": (
+                    team_status == "FORMING"
+                    and eligibility in {"ELIGIBLE", "NOT_REQUIRED", ""}
+                    and bool(invited_names)
+                    and len(accepted_members) + len(invited_names) == len(TEAM_SLOTS)
+                    and occupied_slots == set(TEAM_SLOTS)
+                ),
                 "open_team_slots": [
                     slot for slot in TEAM_SLOTS if slot not in occupied_slots
                 ] if team_status == "FORMING" else [],
@@ -1302,6 +1312,8 @@ def _apply_capacity(
             entry = dict(entry)
             entry["status"] = "WAITLIST" if waitlist_enabled else "REVIEW"
             overflow_status = "waitlist" if waitlist_enabled else "manual review"
+            if entry.get("entry_type") == "four_player_team":
+                entry["awaiting_team_acceptance"] = False
             issues.append(
                 _issue(
                     str(tournament_id),

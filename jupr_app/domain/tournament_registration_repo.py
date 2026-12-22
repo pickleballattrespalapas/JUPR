@@ -3970,6 +3970,7 @@ def build_public_tournament_roster_state(
         "NEEDS_TEAM": "Needs Team",
         "NEEDS_PLAYERS": "Needs Players",
         "TEAM_INVITATION_PENDING": "Team Invitation Pending",
+        "AWAITING_TEAM_ACCEPTANCE": "Awaiting teammate acceptance",
         "PENDING_PARTNER_REQUEST": "Pending Partner Request",
         "LEGACY_PARTNER_UNRESOLVED": "Review",
     }
@@ -4150,6 +4151,8 @@ def build_public_tournament_roster_state(
                 status = "TEAM_INVITATION_PENDING" if entry.get("team_invitation_pending") else "NEEDS_TEAM"
             if status == "REVIEW" and entry.get("open_team_slots"):
                 status = "NEEDS_PLAYERS"
+            elif status == "REVIEW" and entry.get("awaiting_team_acceptance"):
+                status = "AWAITING_TEAM_ACCEPTANCE"
             entry_source = "|".join(selection_ids or registration_ids)
             public_entry_key = build_public_tournament_reference(
                 tournament_id=str(tournament.get("id") or ""),
@@ -4170,13 +4173,19 @@ def build_public_tournament_roster_state(
             if entry.get("entry_type") == "four_player_team":
                 event_row["team_name"] = _public_note(entry.get("team_name"))
                 event_row["open_team_slots"] = entry.get("open_team_slots") or []
+                # Invitations are display-only. Never publish invitation records
+                # or count them as players, even if an invitee also signed up solo.
+                event_row["invited_team_members"] = [
+                    {"display_name": _public_display_name(name) if "@" not in name else "Player"}
+                    for name in entry.get("invited_team_names") or []
+                ]
             registrations_by_event.append(event_row)
             event_rows.append(event_row)
             if status in {"CONFIRMED", "ADMIN_CONFIRMED"}:
                 confirmed_teams.append(event_row)
             elif status == "PENDING_PARTNER_REQUEST":
                 pending_partner_requests.append(event_row)
-            elif status not in {"NEEDS_PARTNER", "NEEDS_TEAM", "NEEDS_PLAYERS", "TEAM_INVITATION_PENDING", "WAITLIST"}:
+            elif status not in {"NEEDS_PARTNER", "NEEDS_TEAM", "NEEDS_PLAYERS", "TEAM_INVITATION_PENDING", "AWAITING_TEAM_ACCEPTANCE", "WAITLIST"}:
                 unresolved_partner_entries.append(event_row)
 
             if status == "NEEDS_PARTNER":

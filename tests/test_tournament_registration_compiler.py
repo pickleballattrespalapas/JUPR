@@ -169,7 +169,8 @@ def test_free_text_partner_does_not_create_pseudo_team_when_needs_partner_exists
     )
 
 
-def test_needs_partner_registration_is_public_even_without_opt_in_flag():
+@pytest.mark.parametrize("opt_in", [True, False])
+def test_needs_partner_registration_is_visible_on_roster_independently_of_board_opt_in(opt_in):
     state = _state(
         selections=[
             {
@@ -178,12 +179,16 @@ def test_needs_partner_registration_is_public_even_without_opt_in_flag():
                 "registration_day_id": "day-1",
                 "event_option_id": "wd-35",
                 "partner_mode": "NEEDS_PARTNER",
-                "show_on_partner_board": False,
+                "show_on_partner_board": opt_in,
                 "partner_note": "Available Saturday",
             }
         ],
     )
 
+    assert _entries(state)[0]["members"][0]["display_name"] == "Elizabeth Whelan"
+    if not opt_in:
+        assert not state["partner_board"]
+        return
     assert len(state["partner_board"]) == 1
     assert state["partner_board"][0]["selection_id"] == "sel-elizabeth"
     assert state["partner_board"][0]["player"]["display_name"] == "Elizabeth Whelan"
@@ -436,7 +441,7 @@ def test_four_player_event_compiles_durable_team_instead_of_partner_missing():
     )
 
 
-def test_four_player_forming_team_never_exposes_invited_members():
+def test_four_player_team_keeps_invitation_names_separate_from_competitors():
     state = compile_tournament_registration_state(
         tournament={"id": "t-1"},
         settings={},
@@ -503,6 +508,7 @@ def test_four_player_forming_team_never_exposes_invited_members():
 
     entry = state["event_rosters"][0]["entries"][0]
     assert entry["status"] == "REVIEW"
+    assert entry["invited_team_names"] == ["Private Invitee"]
     assert [member["display_name"] for member in entry["members"]] == [
         "Captain One"
     ]

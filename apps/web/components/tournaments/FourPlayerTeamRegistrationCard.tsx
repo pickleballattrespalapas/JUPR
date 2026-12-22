@@ -271,6 +271,7 @@ export default function FourPlayerTeamRegistrationCard({
 
       <ul className={styles.rules}>
         <li>We’ll invite each teammate at the email you enter. They should register using that address.</li>
+        <li>The public roster will show each teammate’s name with a pending label until they accept. Email addresses stay private.</li>
         <li>Match order is women&apos;s, men&apos;s, mixed 1, mixed 2, then a tiebreaker if needed.</li>
         <li>
           Substitutes: {event.team_allow_substitutes ? "allowed with organizer approval" : "not allowed after play starts"}.

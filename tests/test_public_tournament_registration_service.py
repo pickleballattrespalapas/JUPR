@@ -168,27 +168,29 @@ class FakeRegistrationEditRpc:
                 {},
             )
             club_id = str(tournament.get("club_id") or "")
-            prior_identity = next(
-                (
-                    row
-                    for row in self.storage.get("tournament_registrations", [])
-                    if str(row.get("id") or "") != str(registration.get("id") or "")
-                    and str(row.get("email") or "").strip().lower() == email
-                    and any(
-                        str(candidate.get("id") or "")
-                        == str(row.get("tournament_id") or "")
-                        and str(candidate.get("club_id") or "") == club_id
-                        for candidate in self.storage.get("tournaments", [])
-                    )
-                ),
-                None,
-            )
-            # The submitted player_id is never accepted. An unverified identity
-            # collision is saved without a player link for staff reconciliation.
+            # Mirror the private resolver. Tournament history never establishes
+            # identity, and a browser-provided player ID is ignored.
+            normalized = lambda value: " ".join(str(value or "").lower().split())
+            name = normalized(registration.get("display_name"))
+            verified = {
+                row["player_id"] for row in self.storage.get("player_profile_update_subscriptions", [])
+                if row["club_id"] == club_id and row["email_normalized"] == email
+                and row.get("email", "").strip().lower() == email
+                and row.get("request_status") == "active" and row.get("verified_at")
+                and not row.get("unsubscribed_at") and not row.get("superseded_by_subscription_id")
+            }
+            matches = [row for row in self.storage.get("players", [])
+                       if row.get("club_id") == club_id and normalized(row.get("name")) == name]
             registration["player_id"] = None
             state = "STAFF_RECONCILIATION_REQUIRED"
-            reason = "EMAIL_COLLISION"
-            if not prior_identity:
+            reason = "VERIFIED_CONTACT_CONFLICT" if verified else "EXISTING_PLAYER_NAME_COLLISION"
+            if (len(matches) == len(verified) == 1 and matches[0]["id"] in verified
+                    and matches[0].get("active") and "(merged into " not in name
+                    and registration.get("first_name") and registration.get("last_name")
+                    and normalized(f"{registration['first_name']} {registration['last_name']}") == name):
+                registration["player_id"] = matches[0]["id"]
+                state, reason = "EXISTING_REGISTRATION", "VERIFIED_CLUB_CONTACT_MATCH"
+            elif not matches and not verified:
                 current_ids = [
                     int(row.get("id"))
                     for row in self.storage.get("players", [])
@@ -1092,7 +1094,8 @@ def test_public_registration_hides_players_and_initial_player_link_is_not_truste
     assert untrusted_registration["player_id"] != registration["player_id"]
 
 
-def test_public_primary_identity_collision_is_unlinked_and_non_enumerating() -> None:
+@pytest.mark.parametrize("verified,expected", [(True, 10), (False, None)])
+def test_prior_tournament_does_not_decide_new_profile_link(verified, expected) -> None:
     storage = fake_storage()
     storage["tournaments"].append(
         {
@@ -1120,6 +1123,12 @@ def test_public_primary_identity_collision_is_unlinked_and_non_enumerating() -> 
             "player_id": 10,
         }
     ]
+    if verified:
+        storage["player_profile_update_subscriptions"] = [{
+            "club_id": "club-1", "player_id": 10, "email": "collision@example.com",
+            "email_normalized": "collision@example.com", "verified_at": "2026-10-01",
+            "request_status": "active",
+        }]
     supabase = FakeSupabase(storage)
 
     result = submit_public_tournament_registration(
@@ -1127,10 +1136,10 @@ def test_public_primary_identity_collision_is_unlinked_and_non_enumerating() -> 
         club_id="club-1",
         payload={
             "registration_slug": "tres-open",
-            "first_name": "Public",
-            "last_name": "Registrant",
+            "first_name": "Existing",
+            "last_name": "Canonical Player",
             "email": "collision@example.com",
-            "player_id": 10,
+            "player_id": 999,
             "doubles_skill": 4.0,
             "terms_accepted": True,
             "selections": [{"event_option_id": "event1", "partner_mode": "NONE"}],
@@ -1142,22 +1151,23 @@ def test_public_primary_identity_collision_is_unlinked_and_non_enumerating() -> 
         for row in storage["tournament_registrations"]
         if row["id"] == result["registration_id"]
     )
-    assert created["player_id"] is None
+    assert created["player_id"] == expected
     assert len(storage["players"]) == 1
     reconciliation = storage["tournament_primary_player_reconciliation"][0]
-    assert reconciliation["state"] == "STAFF_RECONCILIATION_REQUIRED"
-    assert reconciliation["reason_code"] == "EMAIL_COLLISION"
+    assert reconciliation["state"] == ("EXISTING_REGISTRATION" if verified else "STAFF_RECONCILIATION_REQUIRED")
+    assert reconciliation["reason_code"] == ("VERIFIED_CLUB_CONTACT_MATCH" if verified else "EXISTING_PLAYER_NAME_COLLISION")
     assert "collision@example.com" not in str(reconciliation)
     assert "collision" not in str(result).lower()
     assert "prior-private-registration" not in str(result)
 
 
-def test_same_email_in_another_club_never_authorizes_or_blocks_linkage() -> None:
+@pytest.mark.parametrize("prior_club", ["club-1", "other-club"])
+def test_another_tournament_never_authorizes_or_blocks_linkage(prior_club) -> None:
     storage = fake_storage()
     storage["tournaments"].append(
         {
             "id": "other-club-tournament",
-            "club_id": "other-club",
+            "club_id": prior_club,
             "name": "Other Club Tournament",
             "status": "ACTIVE",
         }
