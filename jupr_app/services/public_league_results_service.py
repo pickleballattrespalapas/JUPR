@@ -7,6 +7,7 @@ from datetime import date, datetime
 from typing import Any, Mapping
 
 from jupr_app.data.paged_reads import read_all_rows
+from jupr_app.domain.league_analytics import award_sample
 from jupr_app.domain.player_visibility import is_merged_player
 
 from jupr_app.services.public_league_visibility import (
@@ -660,7 +661,7 @@ def _highlight_rankings(rows: list[dict[str, Any]], *, min_games: int) -> dict[s
             key=lambda row: (row.get("rating_delta_jupr") or 0, row.get("games") or 0), reverse=True,
         ),
         "best_win_pct": sorted(
-            [row for row in current if int(row.get("games") or 0) >= min_games and row.get("win_pct") is not None],
+            [row for row in current if award_sample(row, "games") >= min_games and row.get("win_pct") is not None],
             key=lambda row: (row.get("win_pct") or 0, row.get("games") or 0), reverse=True,
         ),
         "most_active": sorted(
@@ -705,7 +706,8 @@ def _record_stat_rankings(rows: list[dict[str, Any]], *, min_games: int, scope: 
             public_entries.append({
                 "rank": rank, "player_id": row["player_id"], "player_name": row["player_name"],
                 "metric_value": value, "metric_display": display, "metric_sample": int(row.get("games") or 0),
-                "detail": f"{int(row.get('wins') or 0)}–{int(row.get('losses') or 0)} in {int(row.get('games') or 0)} games",
+                "detail": f"{int(row.get('wins') or 0)}–{int(row.get('losses') or 0)} in {int(row.get('games') or 0)} games"
+                + (f" + {row['rain_game_credit']} rain credits" if key == "best_win_pct" and row.get("rain_game_credit") else ""),
             })
         result[key] = {"key": key, "title": title, "qualification": qualification,
                        "entries": public_entries, "total_qualified": len(public_entries)}
@@ -912,11 +914,29 @@ def _build_resolved_league_results(
         min_games=weekly_min_games,
         week_num=selected_week,
     )
+    award_progress = _public_award_progress(
+        supabase,
+        club_id=cid,
+        league_name=selected,
+        metadata=league_metadata,
+        league_rows=award_rating_rows,
+        match_rows=matches,
+        player_rows=[
+            {"club_id": cid, **dict(player)}
+            for player in players_by_id.values()
+        ],
+    )
+    credits = award_progress.get("rain_game_credits", {})
+    for row in standings:
+        credit = credits.get(str(row["player_id"]))
+        if credit:
+            row["rain_game_credit"] = credit
     season_highlight_rows = [
         {
             "player_id": row.get("player_id"),
             "player_name": row.get("player_name"),
             "games": row.get("matches_played"),
+            "rain_game_credit": row.get("rain_game_credit"),
             "wins": row.get("wins"),
             "losses": row.get("losses"),
             "win_pct": row.get("win_pct"),
@@ -998,18 +1018,7 @@ def _build_resolved_league_results(
         "season_stat_rankings": _record_stat_rankings(season_highlight_rows, min_games=season_min_games, scope="season"),
         # Compatibility alias for the former latest-week highlight object.
         "highlights": weekly_highlights,
-        "award_progress": _public_award_progress(
-            supabase,
-            club_id=cid,
-            league_name=selected,
-            metadata=league_metadata,
-            league_rows=award_rating_rows,
-            match_rows=matches,
-            player_rows=[
-                {"club_id": cid, **dict(player)}
-                for player in players_by_id.values()
-            ],
-        ),
+        "award_progress": award_progress,
     }
 
 

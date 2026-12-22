@@ -601,6 +601,11 @@ def update_admin_league_manager_settings(
         raise ValueError("league not found")
     normalized = _normalize_patch(dict(patch or {}))
     normalized_rules = normalized.get("rules_config")
+    # The league editor does not own the historical rain adjustment. Preserve
+    # only the existing server value, never one supplied by the client.
+    saved_rules = before.get("rules_config")
+    if isinstance(normalized_rules, dict) and isinstance(saved_rules, dict) and "award_rain_credit" in saved_rules:
+        normalized_rules["award_rain_credit"] = saved_rules["award_rain_credit"]
     normalized_operation = (
         normalized_rules.get("operation")
         if isinstance(normalized_rules, dict)
