@@ -17,7 +17,7 @@ from jupr_app.services.public_league_visibility import (
 
 LEAGUE_META_SELECT = (
     "club_id,league_name,league_type,match_format,is_active,status,min_games,k_factor,"
-    "schedule_config,awards_config"
+    "schedule_config,rules_config,awards_config"
 )
 LEAGUE_RATINGS_SELECT = "club_id,player_id,league_name,rating,starting_rating,wins,losses,matches_played,is_active,inactive_at"
 PLAYER_SELECT = "id,club_id,name,rating,active"
