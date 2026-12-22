@@ -90,6 +90,7 @@ function statusLabel(entry: PublicTournamentRosterEntry): string {
   if (value === "waitlist") return "Waitlisted";
   if (value === "needs partner") return "Needs a partner";
   if (value === "team invitation pending") return "Team invitation pending";
+  if (value === "awaiting teammate acceptance") return "Awaiting teammate acceptance";
   if (value === "needs players") return "Needs players";
   if (value === "needs team") return "Needs a team";
   if (value === "pending partner request") return "Partner request pending";
@@ -101,7 +102,7 @@ function statusStyle(status: string) {
   if (status === "Registered") {
     return { background: "#dcfce7", borderColor: "#86efac", color: "#166534" };
   }
-  if (status === "Needs a partner" || status === "Team invitation pending" || status === "Needs players" || status === "Needs a team" || status === "Partner request pending" || status === "Pending registration") {
+  if (status === "Needs a partner" || status === "Team invitation pending" || status === "Awaiting teammate acceptance" || status === "Needs players" || status === "Needs a team" || status === "Partner request pending" || status === "Pending registration") {
     return { background: "#fef3c7", borderColor: "#fde68a", color: "#92400e" };
   }
   if (status === "Waitlisted") {
@@ -259,8 +260,8 @@ export default async function TournamentRosterPage(props: Props) {
           <div><strong>Registration deadline</strong><br />{dateTimeLabel(settings?.registration_close_at)}</div>
         </div>
         <p style={{ marginBottom: 0, color: "#475569" }}>
-          Each player counts once in the tournament. Each event they enter counts separately;
-          a registered doubles pair contributes two event entries. Partners awaiting registration are not included.
+          Each player counts once in the tournament and once per event they enter.
+          An invitation counts only after the player registers.
         </p>
       </article>
 
@@ -363,6 +364,10 @@ export default async function TournamentRosterPage(props: Props) {
                 {rows.map((entry, index) => {
                   const status = statusLabel(entry);
                   const tone = statusStyle(status);
+                  const invited = entry.invited_team_members || [];
+                  const badge = status === "Awaiting teammate acceptance"
+                    ? `${status} (${entry.members.length}/4)`
+                    : status;
                   return (
                     <div
                       key={entry.public_entry_key || `${label}-${index}`}
@@ -370,6 +375,7 @@ export default async function TournamentRosterPage(props: Props) {
                         border: "1px solid #e2e8f0",
                         borderRadius: "12px",
                         padding: "0.8rem",
+                        overflowWrap: "anywhere",
                         background: "#f8fafc"
                       }}
                     >
@@ -377,6 +383,7 @@ export default async function TournamentRosterPage(props: Props) {
                         style={{
                           display: "flex",
                           justifyContent: "space-between",
+                          flexWrap: "wrap",
                           gap: "0.5rem",
                           alignItems: "flex-start"
                         }}
@@ -393,13 +400,20 @@ export default async function TournamentRosterPage(props: Props) {
                             fontWeight: 800
                           }}
                         >
-                          {status}
+                          {badge}
                         </span>
                       </div>
                       <ul style={{ margin: "0.65rem 0 0", paddingLeft: "1.15rem" }}>
                         {(entry.members || []).map((member, memberIndex) => (
                           <li key={`${member.display_name}-${memberIndex}`}>
                             {memberLabel(member)}
+                            {invited.length > 0 ? <span style={{ color: "#166534", fontWeight: 600 }}> · Accepted</span> : null}
+                          </li>
+                        ))}
+                        {invited.map((member, memberIndex) => (
+                          <li key={`invited-${memberIndex}`}>
+                            {member.display_name}
+                            <span style={{ color: "#92400e", fontWeight: 600 }}> · Invitation pending</span>
                           </li>
                         ))}
                       </ul>

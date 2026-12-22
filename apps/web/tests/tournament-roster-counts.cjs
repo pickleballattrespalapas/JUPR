@@ -75,5 +75,26 @@ const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   const HomePage = load('app/clubs/[clubSlug]/tournaments/page.tsx').default;
   const home = text(renderToStaticMarkup(await HomePage(props({}))));
   assert.match(home, /Players 3 Individual event entries 4 Players needing partners 0/);
+  const team = {
+    ...entries[0], team_name: 'Fixtures', status: 'Awaiting teammate acceptance',
+    public_entry_key: 'mixed-team', members: [member('Captain Player', 'captain')],
+    invited_team_members: ['First Guest', 'Second Guest', 'Third Guest'].map(display_name => ({ display_name })),
+  };
+  entries.push(team);
+  summary.total_event_entries = 5;
+  const teamView = async () => text(renderToStaticMarkup(await RosterPage(props({ status: 'Awaiting teammate acceptance' }))));
+  const forming = await teamView();
+  assert.match(forming, /Awaiting teammate acceptance \(1\/4\)/);
+  assert.match(forming, /Showing 1 of 5 individual event entries/);
+  assert.match(forming, /Captain Player · Accepted/);
+  for (const name of ['First Guest', 'Second Guest', 'Third Guest']) assert.ok(forming.includes(name + ' · Invitation pending'));
+  assert.doesNotMatch(forming, /Sam Player|Alex Lee/);
+  team.members.push(member('First Guest', 'guest'));
+  team.invited_team_members.shift();
+  summary.total_event_entries = 6;
+  const second = await teamView();
+  assert.match(second, /Awaiting teammate acceptance \(2\/4\)/);
+  assert.match(second, /Showing 2 of 6 individual event entries/);
+  assert.equal(second.split('First Guest').length, 2);
   console.log('Tournament counts: individual players, per-event totals, filters, repeated rows, and pending guests passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
