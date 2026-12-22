@@ -77,6 +77,11 @@ export function LeagueAwardRaceGrid({ progress, clubSlug, leagueName, returnTo, 
   if (!races.length && !progress.unavailable_categories?.length) return null;
   return (
     <div data-testid="league-award-races" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "0.75rem" }}>
+      {progress.rain_game_credits ? (
+        <p style={{ gridColumn: "1 / -1", margin: 0, color: "#475569" }}>
+          Rain credits count toward the award minimum. Records, ratings and win percentages use games played.
+        </p>
+      ) : null}
       {progress.unavailable_categories?.length ? <p role="status" style={{ color: "#475569" }}>Complete historical rankings are unavailable for {progress.unavailable_categories.map(key => key.replaceAll("_", " ")).join(", ")}; the original award recipients remain recorded.</p> : null}
       {races.map((race) => {
         const entries = race.entries || [];

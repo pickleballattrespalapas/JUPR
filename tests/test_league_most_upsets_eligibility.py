@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 
 from jupr_app.domain.leaderboard_metrics import compute_overall_metrics
-from jupr_app.domain.league_analytics import award_category_catalog
+from jupr_app.domain.league_analytics import award_category_catalog, award_sample
 from jupr_app.services.admin_league_awards_service import (
     _computed_configured_awards,
     _public_award_races,
@@ -193,3 +193,84 @@ def test_final_awards_keep_corrected_eligibility_and_recorded_games(monkeypatch)
     assert tables["matches"] == matches
     assert tables["leagues_metadata"][0]["awards_config"] == config
     assert tables["leagues_metadata"][0]["awards_config_version"] == 7
+
+
+RAIN = {"week_tag": "Week 7", "date": "2026-12-06", "played": 3, "full_games": 8}
+
+
+def _rain_storage(games: int = 27) -> dict[str, list[dict]]:
+    tables = _storage(games)
+    meta = tables["leagues_metadata"][0]
+    meta["league_type"] = "Individual"
+    meta["rules_config"] = {"overview": {"league_format": "ladder"}, "award_rain_credit": dict(RAIN)}
+    for match in tables["matches"][:3]:
+        match.update(week_tag="Week 7", date="2026-12-06T07:00:00+00:00")
+    for row in tables["league_ratings"]:
+        wins = 1 if row["player_id"] <= 2 else games - 1
+        row.update(matches_played=games, wins=wins, losses=games - wins)
+    return tables
+
+
+def test_rain_credit_applies_only_to_season_game_minimum(monkeypatch) -> None:
+    monkeypatch.setenv("JUPR_ENABLE_NEXT_ADMIN_LEAGUE_MANAGER", "1")
+    tables = _rain_storage()
+    before = deepcopy(tables)
+    admin = get_admin_league_awards_wizard(FakeSupabase(tables), club_id="club", league_name=LEAGUE)
+    public = build_public_league_results(PublicSupabase(tables), club_id="club", league_name=LEAGUE)
+    progress = public["award_progress"]
+    assert {row["category_key"] for row in admin["award_progress"]} == set(CATEGORIES)
+    assert {race["category_key"] for race in progress["races"]} == set(CATEGORIES)
+    assert progress["rain_game_credits"] == {str(i): 5 for i in range(1, 5)}
+    assert all(race["min_games"] == 32 and race["eligible_count"] == 4 for race in progress["races"])
+    assert all(row["matches_played"] == 27 and row["rain_game_credit"] == 5 for row in public["standings"])
+    assert public["season_stat_rankings"]["best_win_pct"]["total_qualified"] == 4
+    assert public["weekly_highlights"]["best_win_pct"] == []
+    assert {row["games"] for row in public["weekly_results"] if row["week_num"] == 7} == {3}
+    player = next(row for row in admin["player_analytics"] if row["player_id"] == 1)
+    assert (player["games"], player["wins"], player["losses"], player["rain_game_credit"]) == (27, 1, 26, 5)
+    assert player["win_pct"] == pytest.approx(1 / 27, abs=1e-6)
+    assert player["upset_wins"] == 1
+    assert award_sample(player, "close_games") == 27
+    assert award_sample(player, "best_partnership_games") == 27
+    assert award_sample(player, "weeks_played") == 2
+    assert player["partner_variety"] == 1
+    assert tables == before
+
+
+@pytest.mark.parametrize("case", ["no_policy", "other_date", "other_week", "short", "extra", "below", "invalid"])
+def test_rain_credit_cannot_qualify_other_games_or_short_totals(case) -> None:
+    tables = _rain_storage(26 if case == "below" else 27)
+    rules = tables["leagues_metadata"][0]["rules_config"]
+    if case == "no_policy":
+        del rules["award_rain_credit"]
+    elif case == "other_date":
+        rules["award_rain_credit"]["date"] = "2026-12-13"
+    elif case == "other_week":
+        rules["award_rain_credit"]["week_tag"] = "Week 8"
+    elif case == "short":
+        tables["matches"][2]["deleted_at"] = "2026-12-07"
+    elif case == "extra":
+        tables["matches"][3].update(week_tag="Week 7", date="2026-12-06")
+    elif case == "invalid":
+        rules["award_rain_credit"]["played"] = 0
+    result = get_public_league_award_progress(FakeSupabase(tables), club_id="club", league_name=LEAGUE)
+    assert not result.get("races")
+    assert bool(result.get("rain_game_credits")) == (case == "below")
+
+
+def test_frozen_rain_credit_uses_original_games(monkeypatch) -> None:
+    monkeypatch.setenv("JUPR_ENABLE_NEXT_ADMIN_LEAGUE_MANAGER", "1")
+    monkeypatch.setenv("JUPR_ENABLE_NEXT_ADMIN_LEAGUE_AWARDS_WRITE", "1")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "server-only-test")
+    tables = _rain_storage()
+    supabase = FakeSupabase(tables)
+    freeze_admin_league_awards(
+        supabase, club_id="club", league_name=LEAGUE,
+        actor_email="owner@example.com", actor_role="club_owner",
+        confirmation_text="FREEZE LEAGUE AWARDS", idempotency_key="freeze:rain-eligibility",
+    )
+    tables["leagues_metadata"][0]["rules_config"] = {}
+    frozen = get_public_league_award_progress(supabase, club_id="club", league_name=LEAGUE)
+    assert frozen["rain_game_credits"]["1"] == 5
+    assert {race["category_key"] for race in frozen["races"]} == set(CATEGORIES)
+    assert {row["metric_sample"] for race in frozen["races"] for row in race["entries"]} == {27}

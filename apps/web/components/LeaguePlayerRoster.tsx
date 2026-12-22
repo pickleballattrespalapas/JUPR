@@ -78,7 +78,14 @@ export default function LeaguePlayerRoster({ standings, clubSlug }: { standings:
                 <td style={tdStyle}><Link href={`/clubs/${clubSlug}/players/${row.player_id}`}>{row.player_name}</Link></td>
                 <td style={tdStyle}>{ratingLabel(row.rating_jupr)}</td>
                 <td style={tdStyle}>{row.wins ?? 0}-{row.losses ?? 0}</td>
-                <td style={tdStyle}>{row.matches_played ?? 0}</td>
+                <td style={tdStyle}>
+                  {row.matches_played ?? 0}
+                  {row.rain_game_credit ? (
+                    <small style={{ display: "block", color: "#475569" }}>
+                      +{row.rain_game_credit} rain · {(row.matches_played ?? 0) + row.rain_game_credit} for awards
+                    </small>
+                  ) : null}
+                </td>
                 <td style={tdStyle}>{percentLabel(row.win_pct)}</td>
                 <td style={tdStyle}>{deltaLabel(row.rating_delta_jupr)}</td>
               </tr>

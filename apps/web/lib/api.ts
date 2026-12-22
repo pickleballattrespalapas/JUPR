@@ -483,6 +483,7 @@ export type LeagueAwardRace = {
 };
 
 export type LeagueAwardProgress = {
+  rain_game_credits?: Record<string, number>;
   finalized?: boolean;
   frozen_at?: string | null;
   unavailable_categories?: string[];
@@ -503,6 +504,9 @@ export function normalizeLeagueAwardProgress(
         ? progress.award_count
         : awards.length
   };
+  if (progress?.rain_game_credits && typeof progress.rain_game_credits === "object" && !Array.isArray(progress.rain_game_credits)) {
+    normalized.rain_game_credits = progress.rain_game_credits;
+  }
   if (Array.isArray(progress?.races)) {
     normalized.races = progress.races;
     normalized.race_count =
@@ -524,6 +528,7 @@ export function normalizeLeagueAwardProgress(
 }
 
 export type LeagueResultsStanding = {
+  rain_game_credit?: number;
   rank?: number | null;
   player_id: string | number;
   player_name: string;
