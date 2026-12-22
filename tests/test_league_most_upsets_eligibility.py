@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import pytest
 
+from jupr_app.domain.leaderboard_metrics import compute_overall_metrics
 from jupr_app.domain.league_analytics import award_category_catalog
 from jupr_app.services.admin_league_awards_service import (
     _computed_configured_awards,
@@ -13,7 +14,9 @@ from jupr_app.services.admin_league_awards_service import (
     get_public_league_award_progress,
     persist_admin_league_awards_preview,
 )
+from jupr_app.services.public_league_results_service import build_public_league_results
 from tests.test_admin_match_log_service import FakeSupabase
+from tests.test_public_league_results_service import FakeSupabase as PublicSupabase
 
 
 LEAGUE = "Fall Ladder League 2026"
@@ -97,6 +100,45 @@ def test_active_league_uses_only_its_games_and_keeps_saved_setup(
 
     assert tables == before
     assert supabase.operations == []
+
+
+@pytest.mark.parametrize(
+    "league_type,league_format,expected",
+    [
+        ("Individual", "ladder", 3),
+        ("Ladder", None, 3),
+        ("Individual", "round_robin", 1),
+        ("Individual", None, 1),
+    ],
+)
+def test_upset_threshold_follows_format_only_in_league_awards(
+    monkeypatch, league_type, league_format, expected,
+) -> None:
+    monkeypatch.setenv("JUPR_ENABLE_NEXT_ADMIN_LEAGUE_MANAGER", "1")
+    tables = _storage(32)
+    meta = tables["leagues_metadata"][0]
+    meta["league_type"] = league_type
+    if league_format:
+        meta["rules_config"] = {"overview": {"league_format": league_format}}
+
+    # Team-average gaps just below and exactly at 0.100 and 0.250 (400 Elo per point).
+    matches = tables["matches"][:32]
+    for match, gap in zip(matches, (39.99, 40, 99.99, 100)):
+        match.update(score_t1=11, score_t2=9, t2_p1_r=1380 + gap, t2_p2_r=1420 + gap)
+
+    admin = get_admin_league_awards_wizard(
+        FakeSupabase(tables), club_id="club", league_name=LEAGUE,
+    )
+    assert [row["upset_wins"] for row in admin["player_analytics"]] == [expected, expected, 0, 0]
+
+    # Exercise the actual public column selection, including the saved format.
+    results = build_public_league_results(PublicSupabase(tables), club_id="club", league_name=LEAGUE)
+    race = next(r for r in results["award_progress"]["races"] if r["category_key"] == "most_upsets")
+    assert [row["metric_value"] for row in race["entries"]] == [expected, expected, 0, 0]
+    assert "rules_config" not in results["league"]
+
+    overall = compute_overall_metrics(matches, names={}, timezone="UTC")
+    assert overall["1"]["upset_wins"] == overall["2"]["upset_wins"] == 1
 
 
 def test_upset_ranking_preserves_top_three_without_requiring_32_upsets() -> None:
