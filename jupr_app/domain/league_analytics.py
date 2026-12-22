@@ -250,6 +250,37 @@ def _week_key(match: Mapping[str, Any]) -> str:
     return raw or "unscheduled"
 
 
+@dataclass(frozen=True)
+class _RainSession:
+    day: str
+    tag: str
+    played: int
+    credit: int
+
+
+def _rain_session(rule: Any) -> _RainSession | None:
+    """Only a fully specified, league-scoped interrupted session earns credit."""
+    if not isinstance(rule, Mapping):
+        return None
+    tag = str(rule.get("week_tag") or "").strip()
+    played, full = _int(rule.get("played")), _int(rule.get("full_games"))
+    try:
+        day = date.fromisoformat(str(rule.get("date") or "")).isoformat()
+    except ValueError:
+        return None
+    if not tag or played is None or full is None or not 0 < played < full:
+        return None
+    return _RainSession(day, tag, played, full - played)
+
+
+def award_sample(row: Mapping[str, Any], minimum_metric: str) -> float:
+    """Credits affect only the game minimum, never the performance statistic."""
+    sample = float(row.get(minimum_metric) or 0)
+    if minimum_metric == "games":
+        sample += int(row.get("rain_game_credit") or 0)
+    return sample
+
+
 def compute_league_player_analytics(
     matches: Any,
     *,
@@ -261,6 +292,7 @@ def compute_league_player_analytics(
     expected_weeks: int | None = None,
     close_game_margin: int = 2,
     upset_threshold_jupr: float = 0.25,
+    award_rain_credit: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean_match_format = _match_format(match_format)
     canonical = canonical_league_matches(
@@ -316,11 +348,17 @@ def compute_league_player_analytics(
             "weeks": set(),
         }
     )
+    rain = _rain_session(award_rain_credit)
+    rain_games: defaultdict[int, int] = defaultdict(int)
     for match in canonical.included:
         sides = _player_ids(match, match_format=clean_match_format)
         if sides is None:
             continue
         team_one, team_two = sides
+        if (rain and str(match.get("date") or "")[:10] == rain.day
+                and _week_key(match) == rain.tag):
+            for player_id in (*team_one, *team_two):
+                rain_games[player_id] += 1
         score_one, score_two = int(match["score_t1"]), int(match["score_t2"])
         one_won = score_one > score_two
         pre_ratings = _pre_match_team_ratings(
@@ -403,6 +441,7 @@ def compute_league_player_analytics(
                     else None
                 ),
                 "games": games,
+                **({"rain_game_credit": rain.credit} if rain and rain_games[player_id] == rain.played else {}),
                 "wins": int(current["wins"]),
                 "losses": int(current["losses"]),
                 "win_pct": round(current["wins"] / games, 6) if games else None,

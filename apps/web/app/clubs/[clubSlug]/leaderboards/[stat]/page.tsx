@@ -143,6 +143,9 @@ export default async function StatLeaderboardPage(props: Props) {
       rank: entry.rank ?? index + 1, tied: Boolean(entry.is_co_winner),
       metric_value: entry.metric_value, metric_display: entry.metric_display, metric_sample: entry.metric_sample,
       matches_played: entry.games, wins: entry.wins, losses: entry.losses,
+      detail: race.minimum_metric === "games" && progress.rain_game_credits?.[String(entry.player_id)]
+        ? `${entry.metric_sample} played + ${progress.rain_game_credits[String(entry.player_id)]} rain credits`
+        : undefined,
     }));
   }
   const pages = Math.max(1, Math.ceil(total / limit));

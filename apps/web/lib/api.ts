@@ -483,6 +483,7 @@ export type LeagueAwardRace = {
 };
 
 export type LeagueAwardProgress = {
+  rain_game_credits?: Record<string, number>;
   finalized?: boolean;
   frozen_at?: string | null;
   unavailable_categories?: string[];
@@ -493,6 +494,7 @@ export type LeagueAwardProgress = {
 };
 
 export type LeagueResultsStanding = {
+  rain_game_credit?: number;
   rank?: number | null;
   player_id: string | number;
   player_name: string;
