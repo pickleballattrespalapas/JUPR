@@ -21,6 +21,7 @@ from jupr_app.domain.leagues import (
 from jupr_app.domain.awards import TOP_PERFORMER_SPECS
 from jupr_app.domain.league_analytics import (
     award_category_catalog,
+    award_sample,
     compute_league_player_analytics,
     compute_team_league_analytics,
 )
@@ -333,6 +334,7 @@ def _award_inputs(
     ]
     if expected_weeks is None and regular_weeks:
         expected_weeks = max(regular_weeks)
+    rules = _json_value(meta_row.get("rules_config"), {})
     player_analytics = compute_league_player_analytics(
         resolved_match_rows,
         club_id=str(club_id),
@@ -342,6 +344,7 @@ def _award_inputs(
         match_format=_clean_text(meta_row.get("match_format"), limit=20),
         expected_weeks=expected_weeks,
         upset_threshold_jupr=_league_upset_threshold_jupr(meta_row),
+        award_rain_credit=rules.get("award_rain_credit") if isinstance(rules, Mapping) else None,
     )
     if normalize_league_status(meta_row) not in {"ended", "archived"}:
         active_member_ids = {
@@ -413,7 +416,7 @@ def _computed_configured_awards(
             dict(row)
             for row in recipients
             if row.get(spec["metric"]) is not None
-            and float(row.get(minimum_metric) or 0) >= minimum
+            and award_sample(row, minimum_metric) >= minimum
         ]
         qualified.sort(
             key=lambda row: (
@@ -531,7 +534,7 @@ def _award_race_entries(
         dict(row)
         for row in recipients
         if row.get(metric) is not None
-        and float(row.get(minimum_metric) or 0) >= minimum
+        and award_sample(row, minimum_metric) >= minimum
     ]
     qualified.sort(
         key=lambda row: (
@@ -1167,6 +1170,7 @@ def _has_explicit_award_categories(meta_row: Mapping[str, Any]) -> bool:
 
 def _public_award_progress_projection(
     rows: Sequence[Mapping[str, Any]], races: Sequence[Mapping[str, Any]],
+    players: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     safe_rows = [_public_award_row(row) for row in rows]
     safe_races = [
@@ -1190,6 +1194,12 @@ def _public_award_progress_projection(
         "awards": safe_rows,
         "award_count": len(safe_rows),
     }
+    credits = {
+        str(player["player_id"]): int(player["rain_game_credit"])
+        for player in players if player.get("rain_game_credit")
+    }
+    if credits:
+        response["rain_game_credits"] = credits
     if safe_races:
         response["races"] = safe_races
         response["race_count"] = len(safe_races)
@@ -1246,7 +1256,7 @@ def get_public_league_award_progress(
                 explicit_categories=_has_explicit_award_categories(frozen_meta),
             )
             rows = workflow.get("final_awards") or frozen.get("awards") or []
-            response = _public_award_progress_projection(rows, races)
+            response = _public_award_progress_projection(rows, races, analytics["player_analytics"])
             response["frozen_at"] = frozen.get("frozen_at") or workflow.get("frozen_at")
             response["finalized"] = _WORKFLOW_RANK.get(str(workflow.get("status")), 0) >= 3
             # Older snapshots contain only each player's best pair, insufficient
@@ -1305,9 +1315,8 @@ def get_public_league_award_progress(
             explicit_categories=explicit_categories,
         )
     except Exception:
-        rows = []
-        races = []
-    return _public_award_progress_projection(rows, races)
+        return _public_award_progress_projection([], [])
+    return _public_award_progress_projection(rows, races, analytics.get("player_analytics", []))
 
 
 def get_admin_league_awards_wizard(supabase: Any, *, club_id: str, league_name: str) -> dict[str, Any]:
