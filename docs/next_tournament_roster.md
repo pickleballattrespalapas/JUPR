@@ -13,6 +13,7 @@ This document tracks the public Tournament Roster migration from Streamlit to Ne
 - Day, event, division, and status filters with shareable query strings and row anchors.
 - Explicit `Registered`, `Waitlist`, `Needs Partner`, `Pending Partner Request`, `Pending Registration`, and fail-closed `Review` labels.
 - Accepted guest reservations show both names immediately, with the requester marked `Pending registration`; totals count actual registrations until the requester completes the form and the canonical team is confirmed.
+- Four-player teams show accepted players and the names of current invitees. Fully named teams that are still forming show “Awaiting teammate acceptance” with an accepted count. Open slots, waitlists, and eligibility reviews keep their own labels. Declined or removed invitations are omitted.
 - Registration open/close window display.
 - Public-safe “players looking for partners” visibility.
 - Public-safe skill and age-bracket metadata plus direct partner-board deep links.
@@ -22,7 +23,7 @@ This document tracks the public Tournament Roster migration from Streamlit to Ne
 
 Players counts each registered player identity once across the tournament. Individual event entries counts that identity once in each event entered: a doubles pair contributes two entries, and a four-player team contributes four. Repeated roster rows for a pending pairing do not add entries. Cancelled registrations and guests awaiting registration are excluded. Distinct player profiles are not merged by display name.
 
-The tournament home, roster summary, filtered result count, and division headers use these individual counts even when the roster displays team cards. The API exposes `total_event_entries` and opaque member `event_entry_key` references so filtered counts follow the same deduplication rule without exposing private IDs. Waitlist totals also count individual event entries.
+The tournament home, roster summary, filtered result count, and division headers use these individual counts even when the roster displays team cards. The API exposes `total_event_entries` and opaque member `event_entry_key` references so filtered counts follow the same deduplication rule without exposing private IDs. Waitlist totals also count individual event entries. The optional `invited_team_members` list contains display names only. It never contributes to counts, seeding, or draw readiness.
 
 The home, roster, and partner board share the accepted-reservation projection. An unexpired accepted guest reservation removes the registered player from the available-partner count, without adding the guest to player or event-entry totals.
 

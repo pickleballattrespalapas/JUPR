@@ -314,7 +314,10 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
     }]
     storage["tournament_four_player_team_members"] = [
         {**team_scope, "team_id": "team", "slot": slot, "registration_id": registration_id,
-         "invited_email": email, "display_name_snapshot": "Private invite snapshot", "status": status}
+         "invited_email": email, "display_name_snapshot": {
+             "MAN_1": "Captain Snapshot", "MAN_2": "Another Player",
+             "WOMAN_1": "Invited Player", "WOMAN_2": "Declined Player",
+         }[slot], "status": status, "invitation_token_hash": "private-token"}
         for slot, status, registration_id, email in [
             ("MAN_1", "ACCEPTED", "captain", "captain@example.invalid"),
             ("WOMAN_1", "INVITED", None, "invited@example.invalid"),
@@ -336,17 +339,42 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
     assert entries["Registered Invitee"]["status"] == "Team Invitation Pending"
     assert not state["confirmed_teams"] and not state["partner_board_entries"]
     assert state["summary"]["total_players"] == state["summary"]["total_event_entries"] == 3
-    assert "Private invite snapshot" not in json.dumps(state) and "@example.invalid" not in json.dumps(state)
+    assert team["invited_team_members"] == [{"display_name": "Another Player"}, {"display_name": "Invited Player"}]
+    for private in ("Declined Player", "Captain Snapshot", "@example.invalid", "private-token"):
+        assert private not in json.dumps(state)
 
-    storage["tournament_four_player_team_members"][-1].update(status="INVITED", invited_email="solo@example.invalid")
+    storage["tournament_four_player_team_members"][-1].update(
+        status="INVITED", invited_email="solo@example.invalid", display_name_snapshot="Fourth Player"
+    )
     state = roster()
-    assert {row["status"] for row in state["registrations_by_event"]} == {"Review", "Team Invitation Pending"}
+    assert {row["status"] for row in state["registrations_by_event"]} == {"Awaiting teammate acceptance", "Team Invitation Pending"}
+    team = next(row for row in state["registrations_by_event"] if row.get("team_name"))
+    assert [person["display_name"] for person in team["invited_team_members"]] == [
+        "Another Player", "Invited Player", "Fourth Player"
+    ]
+    assert len(team["members"]) == 1 and state["summary"]["total_event_entries"] == 3
+    assert not state["confirmed_teams"] and not state["unresolved_partner_entries"]
     assert not any(row.get("open_team_slots") for row in state["registrations_by_event"])
 
+    for status, expected in (("REVIEW_REQUIRED", "Review"), ("WAITLIST", "Waitlist"), ("INELIGIBLE", "Review")):
+        storage["tournament_four_player_teams"][0]["status"] = status
+        assert next(row for row in roster()["registrations_by_event"] if row.get("team_name"))["status"] == expected
+    storage["tournament_four_player_teams"][0]["status"] = "FORMING"
     storage["tournament_four_player_team_members"][-1].update(status="ACCEPTED", registration_id="solo")
     state = roster()
     team = next(row for row in state["registrations_by_event"] if row.get("team_name") == "Kitchen Crew")
     assert [member["display_name"] for member in team["members"]] == ["Team Captain", "Solo Player"]
+    assert team["status"] == "Awaiting teammate acceptance" and len(team["invited_team_members"]) == 2
+    assert "Fourth Player" not in json.dumps(state)
     assert len(state["registrations_by_event"]) == 2
     assert not any(row["status"] == "Needs Team" for row in state["registrations_by_event"])
     assert not state["partner_board_entries"] and state["summary"]["total_event_entries"] == 3
+
+    for row in storage["tournament_four_player_team_members"]:
+        if row["status"] == "INVITED":
+            row.update(display_name_snapshot="secret@example.invalid" if row["slot"] == "MAN_2" else "+1 (555) 123-4567")
+    team = next(row for row in roster()["registrations_by_event"] if row.get("team_name"))
+    assert team["invited_team_members"] == [{"display_name": "Player"}] * 2
+    storage["tournament_four_player_team_members"][1].update(status="REMOVED")
+    team = next(row for row in roster()["registrations_by_event"] if row.get("team_name"))
+    assert len(team["invited_team_members"]) == 1 and team["status"] == "Needs Players"
