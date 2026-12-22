@@ -123,6 +123,15 @@ def _json_value(value: Any, default: Any) -> Any:
         return default
 
 
+def _league_upset_threshold_jupr(meta_row: Mapping[str, Any]) -> float:
+    """Use the saved competition format, falling back to legacy Ladder types."""
+    rules = _json_value(meta_row.get("rules_config"), {})
+    overview = rules.get("overview") if isinstance(rules, Mapping) else None
+    league_format = overview.get("league_format") if isinstance(overview, Mapping) else None
+    format_key = str(league_format or meta_row.get("league_type") or "").strip().casefold()
+    return 0.10 if format_key == "ladder" else 0.25
+
+
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
 
@@ -332,6 +341,7 @@ def _award_inputs(
         league_ratings=resolved_league_rows,
         match_format=_clean_text(meta_row.get("match_format"), limit=20),
         expected_weeks=expected_weeks,
+        upset_threshold_jupr=_league_upset_threshold_jupr(meta_row),
     )
     if normalize_league_status(meta_row) not in {"ended", "archived"}:
         active_member_ids = {
