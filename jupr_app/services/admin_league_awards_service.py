@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import eligible_games, league_records, uses_overall
+
 from collections import defaultdict
 import hashlib
 import json
@@ -99,7 +101,8 @@ def _award_catalog_for_league(
     league_type = _clean_text(meta_row.get("league_type"), limit=40).casefold()
     match_format = _clean_text(meta_row.get("match_format"), limit=20).casefold()
     is_team = league_type in {"team", "team league", "team_league"}
-    unavailable: set[str] = set()
+    unified = uses_overall(meta_row)
+    unavailable: set[str] = {"highest_rating"} if unified else set()
     if not is_team:
         unavailable.update(
             {"team_champion", "team_wins", "team_point_differential"}
@@ -107,7 +110,8 @@ def _award_catalog_for_league(
     if match_format == "singles":
         unavailable.update({"best_partnership", "partner_variety"})
     return [
-        dict(row)
+        {**row, "label": "Biggest League Rating Gain"}
+        if unified and row.get("key") == "most_improved" else dict(row)
         for row in award_category_catalog()
         if str(row.get("key")) not in unavailable
     ]
@@ -309,7 +313,16 @@ def _award_inputs(
     df_meta = pd.DataFrame(meta_rows)
     df_leagues = pd.DataFrame(resolved_league_rows)
     awards_config = _json_value(meta_row.get("awards_config"), {}) or {}
-    awards = compute_top_performer_awards_for_config(
+    unified = uses_overall(meta_row)
+    if unified:
+        resolved_match_rows = eligible_games(resolved_match_rows, club_id=str(club_id), league_name=clean_league)
+        if "categories" not in awards_config:
+            awards_config = {**awards_config, "categories": {
+                key: {"enabled": True, "depth": awards_config.get("default_depth") or 1,
+                      "minimum": _award_minimum({}, meta_row, awards_config)}
+                for key in ("most_wins", "best_win_pct", "most_improved")
+            }}
+    awards = [] if unified else compute_top_performer_awards_for_config(
         df_leagues,
         df_meta,
         id_to_name,
@@ -346,6 +359,16 @@ def _award_inputs(
         upset_threshold_jupr=_league_upset_threshold_jupr(meta_row),
         award_rain_credit=rules.get("award_rain_credit") if isinstance(rules, Mapping) else None,
     )
+    if unified:
+        # Use the same immutable inputs for preview, public races, and frozen awards.
+        # Live club activity must never change an award snapshot or its fingerprint.
+        records = league_records(resolved_match_rows)
+        for player in player_analytics["players"]:
+            record = records[int(player["player_id"])]
+            end = record["end_rating"]
+            player["rating_jupr"] = round(end / 400, 4) if end is not None else None
+            gain = record["rating_gain_jupr"]
+            player["rating_gain_jupr"] = round(gain, 4) if gain is not None else None
     if normalize_league_status(meta_row) not in {"ended", "archived"}:
         active_member_ids = {
             int(row["player_id"])

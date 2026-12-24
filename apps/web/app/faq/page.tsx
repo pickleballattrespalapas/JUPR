@@ -38,7 +38,7 @@ const faqItems = [
   },
   {
     question: "What is the difference between overall and league ratings?",
-    answer: "Your overall rating reflects rated matches across the club. A league rating reflects only matches from that league or series."
+    answer: "New doubles leagues use your overall club rating. Your league record and league gain come only from rated games in that league. League gain adds up your rating change from each of those games. Earlier seasons retain their separate league ratings. Singles and interclub have their own rules."
   },
   {
     question: "What if a score was entered wrong?",

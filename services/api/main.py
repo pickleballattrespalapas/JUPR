@@ -114,6 +114,8 @@ PUBLIC_LEADERBOARD_ENTRY_FIELDS = {
     "starting_rating",
     "starting_rating_jupr",
     "rating_gain_jupr",
+    "point_differential",
+    "points_for",
     "gap_jupr",
     "wins",
     "losses",
@@ -607,6 +609,8 @@ def _normalize_public_leaderboard_projection(payload: dict[str, Any]) -> dict[st
         "scopes": scopes,
         "selected_scope": selected_scope,
         "scope": {
+            **({"rating_mode": "overall_stats", "standings_order": scope.get("standings_order")}
+               if scope.get("rating_mode") == "overall_stats" else {}),
             "name": str(scope.get("name") or selected_scope),
             "label": str(
                 scope.get("label")

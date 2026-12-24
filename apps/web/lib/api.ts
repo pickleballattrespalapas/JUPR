@@ -15,6 +15,8 @@ export type ClubSummary = {
 export type LeaderboardTeamMember = { player_id: string | number; player_name: string };
 
 export type LeaderboardEntry = {
+  point_differential?: number;
+  points_for?: number;
   rank?: number | null;
   rank_position?: number | null;
   club_id?: string;
@@ -63,6 +65,8 @@ export type LeaderboardBadge = {
 };
 
 export type LeaderboardScope = {
+  rating_mode?: "overall_stats";
+  standings_order?: string;
   name: string;
   label: string;
   min_games: number;
@@ -132,6 +136,7 @@ export type PublicPlayer = {
 };
 
 export type PublicLeagueRating = {
+  rating_mode?: "overall_stats";
   id?: string | number | null;
   league_name?: string | null;
   rating?: number | null;
@@ -442,6 +447,9 @@ export type MatchExplorerPreviewResponse = {
 };
 
 export type LeagueResultsLeague = {
+  rating_as_of?: "current" | "last_game";
+  rating_mode?: "overall_stats";
+  standings_order?: string;
   name: string;
   league_type?: string | null;
   match_format?: "doubles" | "singles" | string | null;
@@ -494,6 +502,9 @@ export type LeagueAwardProgress = {
 };
 
 export type LeagueResultsStanding = {
+  upset_wins?: number;
+  point_differential?: number;
+  points_for?: number;
   rain_game_credit?: number;
   rank?: number | null;
   player_id: string | number;

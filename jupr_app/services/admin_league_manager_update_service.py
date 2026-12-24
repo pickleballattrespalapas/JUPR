@@ -604,8 +604,11 @@ def update_admin_league_manager_settings(
     # The league editor does not own the historical rain adjustment. Preserve
     # only the existing server value, never one supplied by the client.
     saved_rules = before.get("rules_config")
-    if isinstance(normalized_rules, dict) and isinstance(saved_rules, dict) and "award_rain_credit" in saved_rules:
-        normalized_rules["award_rain_credit"] = saved_rules["award_rain_credit"]
+    if isinstance(normalized_rules, dict):
+        for key in ("award_rain_credit", "rating_mode"):
+            normalized_rules.pop(key, None)
+            if isinstance(saved_rules, dict) and key in saved_rules:
+                normalized_rules[key] = saved_rules[key]
     normalized_operation = (
         normalized_rules.get("operation")
         if isinstance(normalized_rules, dict)

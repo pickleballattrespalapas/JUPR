@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import new_season_rules
+
 import json
 import os
 from typing import Any
@@ -242,6 +244,7 @@ def create_admin_league_manager_draft(
         },
         "event_tags": normalize_event_tags({"skill_levels": [], "date_tags": []}),
     }
+    new_season_rules(insert_payload)
     try:
         inserted = _safe_rows(supabase.table("leagues_metadata").insert(insert_payload).execute())
     except Exception as exc:
@@ -355,6 +358,7 @@ def duplicate_admin_league_manager_draft(
         "awards_config": _json_object(source_league.get("awards_config")),
         "event_tags": normalize_event_tags(source_league.get("event_tags")),
     }
+    new_season_rules(insert_payload)
     try:
         inserted = _safe_rows(supabase.table("leagues_metadata").insert(insert_payload).execute())
     except Exception as exc:

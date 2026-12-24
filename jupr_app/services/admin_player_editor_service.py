@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import uses_overall
+
 from jupr_app.domain.player_visibility import is_merged_player
 
 import os
@@ -446,6 +448,11 @@ def reconcile_admin_player_editor_operation(
     return result
 
 
+def _overall_seasons(supabase: Any, club_id: str) -> set[str]:
+    metadata = supabase.table("leagues_metadata").select("league_name,match_format,rules_config").eq("club_id", club_id).execute()
+    return {row["league_name"] for row in _safe_rows(metadata) if uses_overall(row)}
+
+
 def _fetch_league_ratings(supabase: Any, *, club_id: str, player_id: int) -> list[dict[str, Any]]:
     rows = _safe_rows(
         supabase.table("league_ratings")
@@ -455,7 +462,9 @@ def _fetch_league_ratings(supabase: Any, *, club_id: str, player_id: int) -> lis
         .order("league_name", desc=False)
         .execute()
     )
-    return [_league_rating_payload(row) for row in rows if _safe_int(row.get("id")) is not None]
+    unified = _overall_seasons(supabase, club_id) if rows else set()
+    return [_league_rating_payload(row) for row in rows
+            if _safe_int(row.get("id")) is not None and row["league_name"] not in unified]
 
 
 def _match_reference_counts(supabase: Any, *, club_id: str, player_id: int) -> dict[str, int]:

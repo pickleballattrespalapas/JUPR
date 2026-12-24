@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import (
+    OVERALL_STATS, league_records, project_records, rank_records, standings_order, uses_overall,
+)
+
 from jupr_app.domain.gamification.badge_policy import badges_enabled
 
 from jupr_app.data.paged_reads import read_all_rows
@@ -69,7 +73,7 @@ LEAGUE_RATING_SELECT = (
 LEAGUE_RATING_SELECT_FALLBACK = (
     "club_id,league_name,player_id,rating,wins,losses,matches_played,is_active"
 )
-LEAGUE_META_SELECT = "club_id,league_name,is_active,status,min_games"
+LEAGUE_META_SELECT = "club_id,league_name,is_active,status,min_games,match_format,rules_config"
 LEAGUE_META_SELECT_FALLBACK = "club_id,league_name,is_active,min_games"
 PLAYER_BADGE_SELECT = "club_id,player_id,badge_id,earned_at,revoked_at"
 BADGE_SELECT = "badge_id,name,prestige,category,icon_key,rarity,state,is_active"
@@ -449,6 +453,8 @@ def _scope_options(
         metadata[name] = {
             "name": name,
             "label": name,
+            **({"rating_mode": OVERALL_STATS, "standings_order": standings_order(row)}
+               if uses_overall(row) else {}),
             "min_games": max(0, _safe_int(row.get("min_games"), 0) or 0),
         }
 
@@ -615,6 +621,9 @@ def _decorate_rows(
             str(row.get("player_id") or ""),
         ),
     )
+    unified = bool(rows and rows[0].get("standings_order"))
+    if unified:
+        ordered = rank_records([dict(row) for row in rows], rows[0]["standings_order"])
     output: list[dict[str, Any]] = []
     previous_rating: float | None = None
     for rank, row in enumerate(ordered, start=1):
@@ -627,8 +636,10 @@ def _decorate_rows(
         matches = _safe_int(row.get("matches_played"), wins + losses) or 0
         player_badges = badges_by_player.get(str(row.get("player_id") or ""), [])
         clean = {
-            "rank": rank,
-            "rank_position": rank,
+            "rank": row["rank"] if unified else rank,
+            "rank_position": row["rank"] if unified else rank,
+            **({"point_differential": row["point_differential"], "points_for": row["points_for"]}
+               if unified else {}),
             "club_id": str(row.get("club_id") or ""),
             "league_name": str(league_name),
             "player_id": row.get("player_id"),
@@ -641,7 +652,7 @@ def _decorate_rows(
                 None if rating_jupr is None or starting_jupr is None else rating_jupr - starting_jupr
             ),
             "gap_jupr": (
-                None if previous_rating is None or rating is None else (previous_rating - rating) / 400.0
+                None if unified or previous_rating is None or rating is None else (previous_rating - rating) / 400.0
             ),
             "wins": wins,
             "losses": losses,
@@ -820,7 +831,25 @@ def build_public_leaderboard(
                 raise LeaderboardDataUnavailable("Unable to read the complete event-winner standings.") from exc
     elif selected:
         rating_rows = _fetch_league_ratings(supabase, cid, selected) if cid else []
+        unified = selected_meta.get("rating_mode") == OVERALL_STATS
+        if unified:
+            from jupr_app.services.public_league_results_service import _league_matches
+            matches = _league_matches(supabase, club_id=cid, league_name=selected, unified=True)
+            rating_rows = project_records(
+                rating_rows, league_records(matches), {int(p["id"]): p for p in players},
+                historical=clean_league_view == PAST_LEAGUE_VIEW,
+            )
         base_rows = _league_rows(rating_rows, players, club_id=cid, league_name=selected)
+        if unified:
+            source = {str(r["player_id"]): r for r in rating_rows}
+            for row in base_rows:
+                member = source[str(row["player_id"])]
+                row.update(rating_gain_jupr=member["rating_gain_jupr"],
+                           points_for=member["points_for"], point_differential=member["point_differential"],
+                           standings_order=selected_meta["standings_order"],
+                           is_active=member.get("is_active") is not False and not member.get("inactive_at"))
+            if stat == "highest_rating":
+                raise LeaderboardStatInvalid("Overall rating is not a league award.")
     else:
         base_rows = []
 
@@ -932,6 +961,8 @@ def build_public_leaderboard(
         )
     else:
         highlights = _highlight_rows(filtered, min_games=min_games, league_name=selected)
+        if selected_meta.get("rating_mode") == OVERALL_STATS:
+            highlights.pop("highest_rating", None)
 
     visible_rows = [*page_rows, *([snapshot] if snapshot else []),
                     *(row for entries in highlights.values() for row in entries if "badges" in row)]

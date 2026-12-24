@@ -307,7 +307,7 @@ export default function LeagueHomePanel({ apiBase, clubId, status, initialLeague
               <div><strong>Roster</strong><br />{detail.league_roster_count ?? 0}</div>
               <div><strong>Standings</strong><br />{detail.standings_count ?? 0}</div>
               <div><strong>Minimum games</strong><br />{detail.league.min_games ?? "—"}</div>
-              <div><strong>K-factor</strong><br />{detail.league.k_factor ?? "—"}</div>
+              {detail.league.rules_config?.rating_mode === "overall_stats" ? <div><strong>Rating</strong><br />Overall doubles</div> : <div><strong>K-factor</strong><br />{detail.league.k_factor ?? "—"}</div>}
             </div>
           </article>
 

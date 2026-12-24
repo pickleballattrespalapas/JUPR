@@ -253,6 +253,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
 
   const selectedLeague = data.selected_scope || (data.filters.league_view === "active" ? "OVERALL" : "");
   const overall = selectedLeague === "OVERALL";
+  const unified = data.scope?.rating_mode === "overall_stats";
   const settings = leaderboardSettings(data.leaderboard_settings);
   const selectedPeriod = data.period;
   const state: ViewState = {
@@ -427,11 +428,11 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
       ) : null}
 
       {selectedLeague && (!overall || settings.cards.length > 0) ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "1rem", marginBottom: "1rem" }}>
-        {(overall ? settings.cards : DEFAULT_LEADERBOARD_CARDS).map(key => {
+        {(overall ? settings.cards : DEFAULT_LEADERBOARD_CARDS).filter(key => !unified || key !== "highest_rating").map(key => {
           const card = LEADERBOARD_CARD_DETAILS[key];
           const minimum = overall ? settings.card_options?.[key]?.minimum ?? 0 : 0;
           const description = `${card.description}${minimum > 0 ? ` Minimum ${minimum} ${card.sample}.` : ""}`;
-          const highlight = <BarList key={key} title={LEADERBOARD_CARD_LABELS[key]} href={statLeaderboardHref(clubSlug, key, { league: state.league, leagueView: state.leagueView, status: state.status, season: state.season, search: state.search, returnTo: pageHref(clubSlug, state, {}, `stat-card-${key}`) })} description={description} rows={data.highlights[key] ?? []} value={row => highlightValue(key, row)} detail={row => highlightDetail(key, row)} clubSlug={clubSlug} />;
+          const highlight = <BarList key={key} title={unified && key === "most_improved" ? "Biggest league gain" : LEADERBOARD_CARD_LABELS[key]} href={statLeaderboardHref(clubSlug, key, { league: state.league, leagueView: state.leagueView, status: state.status, season: state.season, search: state.search, returnTo: pageHref(clubSlug, state, {}, `stat-card-${key}`) })} description={unified && key === "most_improved" ? "Total rating change from rated games in this league." : description} rows={data.highlights[key] ?? []} value={row => highlightValue(key, row)} detail={row => highlightDetail(key, row)} clubSlug={clubSlug} />;
           // The Overall selector is the authority for its featured cards.
           // Table columns and default league cards retain display preferences.
           if (overall) return highlight;
@@ -455,7 +456,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
             <caption style={{ position: "absolute", width: "1px", height: "1px", padding: 0, margin: "-1px", overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }}>
               {selectedLeague === "OVERALL" ? "Overall" : selectedLeague} leaderboard standings
             </caption>
-            <thead><tr><th style={thStyle}>Rank</th><th style={thStyle}>Player</th><Display field="ratings"><th style={thStyle}>Rating</th></Display><Display field="rating_changes"><th style={thStyle}>Gain</th></Display><Display field="rating_changes"><th style={thStyle}>Gap</th></Display><Display field="match_counts"><th style={thStyle}>Games</th></Display><Display field="records"><th style={thStyle}>W-L</th></Display><Display field="win_percentage"><th style={thStyle}>Win %</th></Display><Display field="qualification"><th style={thStyle}>Qualification</th></Display><Display field="player_status"><th style={thStyle}>Status</th></Display></tr></thead>
+            <thead><tr><th style={thStyle}>Rank</th><th style={thStyle}>Player</th><Display field="ratings"><th style={thStyle}>{unified ? state.leagueView === "past" ? "Overall at last game" : "Overall rating" : "Rating"}</th></Display><Display field="rating_changes"><th style={thStyle}>{unified ? "League gain" : "Gain"}</th></Display><Display field="rating_changes"><th style={thStyle}>{unified ? "Points / diff." : "Gap"}</th></Display><Display field="match_counts"><th style={thStyle}>Games</th></Display><Display field="records"><th style={thStyle}>W-L</th></Display><Display field="win_percentage"><th style={thStyle}>Win %</th></Display><Display field="qualification"><th style={thStyle}>Qualification</th></Display><Display field="player_status"><th style={thStyle}>Status</th></Display></tr></thead>
             <tbody>
               {entries.map((entry, index) => {
                 const snapshotPlayerId = data.snapshot?.player_id;
@@ -471,7 +472,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
                     </td>
                     <Display field="ratings"><td style={tdStyle}>{ratingLabel(entry.rating_jupr)}</td></Display>
                     <Display field="rating_changes"><td style={{ ...tdStyle, color: Number(entry.rating_gain_jupr ?? 0) < 0 ? "#b91c1c" : "#166534" }}>{signedRatingLabel(entry.rating_gain_jupr)}</td></Display>
-                    <Display field="rating_changes"><td style={tdStyle}>{entry.gap_jupr == null ? "Leader" : ratingLabel(entry.gap_jupr)}</td></Display>
+                    <Display field="rating_changes"><td style={tdStyle}>{unified ? `${entry.points_for ?? 0} / ${entry.point_differential ?? 0}` : entry.gap_jupr == null ? "Leader" : ratingLabel(entry.gap_jupr)}</td></Display>
                     <Display field="match_counts"><td style={tdStyle}>{matchesPlayed(entry)}</td></Display>
                     <Display field="records"><td style={tdStyle}>{entry.wins ?? 0}-{entry.losses ?? 0}</td></Display>
                     <Display field="win_percentage"><td style={tdStyle}>{percentLabel(entry.win_pct)}</td></Display>

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import league_records, project_records, rank_records, standings_order, uses_overall
+
 import json
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -306,6 +308,7 @@ def _league_standings(
     league_name: str,
     limit: int = 50,
     include_inactive: bool = False,
+    metadata: dict | None = None,
 ) -> list[dict[str, Any]]:
     player_names = _fetch_player_names(supabase, club_id=str(club_id))
     try:
@@ -318,6 +321,12 @@ def _league_standings(
         )
     except Exception:
         rows = []
+    unified = uses_overall(metadata)
+    if unified and rows:
+        from jupr_app.services.public_league_results_service import _league_matches
+        players = {int(p["id"]): p for p in _fetch_player_rows(supabase, club_id=club_id)}
+        games = _league_matches(supabase, club_id=club_id, league_name=league_name, unified=True)
+        rows = project_records(rows, league_records(games), players, historical=include_inactive)
     standings: list[dict[str, Any]] = []
     for row in rows:
         if not include_inactive and (
@@ -335,6 +344,8 @@ def _league_standings(
                 "rating": rating,
                 "rating_jupr": None if rating is None else rating / 400.0,
                 "starting_rating": row.get("starting_rating"),
+                **({key: row[key] for key in ("rating_gain_jupr", "points_for", "point_differential")}
+                   if unified else {}),
                 "wins": _safe_int(row.get("wins")) or 0,
                 "losses": _safe_int(row.get("losses")) or 0,
                 "matches_played": _safe_int(row.get("matches_played")) or 0,
@@ -342,6 +353,8 @@ def _league_standings(
                 "inactive_at": row.get("inactive_at"),
             }
         )
+    if unified:
+        return rank_records(standings, standings_order(metadata))
     standings.sort(key=lambda row: (float(row.get("rating") or 0), int(row.get("wins") or 0)), reverse=True)
     for rank, row in enumerate(standings, start=1):
         row["rank"] = rank
@@ -524,6 +537,7 @@ def get_admin_league_manager_detail(supabase: Any, *, club_id: str, league_name:
         supabase,
         club_id=str(club_id),
         league_name=clean_league,
+        metadata=league,
         include_inactive=include_inactive,
     )
     roster = _league_roster(supabase, club_id=str(club_id), league_name=clean_league, standings=standings)

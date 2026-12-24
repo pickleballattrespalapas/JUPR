@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import (
+    OVERALL_STATS, eligible_games, league_records, project_records, rank_records, standings_order, uses_overall,
+)
+
 import re
 
 from collections import defaultdict
@@ -158,6 +162,9 @@ def _public_league_meta(name: str, meta: dict[str, Any]) -> dict[str, Any]:
     )
     return {
         "name": str(name),
+        **({"rating_mode": OVERALL_STATS, "standings_order": standings_order(meta),
+            "rating_as_of": "last_game" if public_league_view(meta) == PAST_LEAGUE_VIEW else "current"}
+           if uses_overall(meta) else {}),
         "min_games": _safe_int(meta.get("min_games"), 0) or 0,
         "k_factor": _safe_int(meta.get("k_factor"), None),
         "league_type": str(meta.get("league_type") or "Individual"),
@@ -263,11 +270,11 @@ def _league_meta(overview: dict[str, Any], league_name: str | None) -> dict[str,
     }
 
 
-def _league_matches(supabase: Any, *, club_id: str, league_name: str) -> list[dict[str, Any]]:
+def _league_matches(supabase: Any, *, club_id: str, league_name: str, unified: bool = False) -> list[dict[str, Any]]:
     rows = _fetch_table(
         supabase,
         "matches",
-        MATCH_SELECT,
+        MATCH_SELECT + (",match_format,rating_scope" if unified else ""),
         club_id=club_id,
         filters={"league": str(league_name)},
         null_filters=("deleted_at",),
@@ -290,6 +297,8 @@ def _league_matches(supabase: Any, *, club_id: str, league_name: str) -> list[di
         clean["week_num"] = _parse_week_num(row.get("week_tag"))
         result.append(clean)
     result.sort(key=lambda row: (str(_json_safe(row.get("date")) or ""), _safe_int(row.get("id"), 0) or 0))
+    if unified:
+        return eligible_games(result, club_id=club_id, league_name=league_name)
     return result
 
 
@@ -428,7 +437,9 @@ def _standing_rows(
         wins = _safe_int(row.get("wins"), 0) or 0
         losses = _safe_int(row.get("losses"), 0) or 0
         matches_played = _safe_int(row.get("matches_played"), wins + losses) or (wins + losses)
-        rating = _safe_float(row.get("rating"), players_by_id[int(pid)].get("rating")) if matches_played > 0 else None
+        unified = row.get("rating_mode") == OVERALL_STATS
+        fallback = None if unified else players_by_id[int(pid)].get("rating")
+        rating = _safe_float(row.get("rating"), fallback) if matches_played > 0 else None
         starting_rating = _safe_float(row.get("starting_rating"), rating)
         rating_delta = None if rating is None or starting_rating is None else float(rating) - float(starting_rating)
         output.append(
@@ -441,7 +452,10 @@ def _standing_rows(
                 "losses": losses,
                 "matches_played": matches_played,
                 "win_pct": _win_pct(wins, losses, matches_played),
-                "rating_delta_jupr": _jupr(rating_delta),
+                "rating_delta_jupr": row["rating_gain_jupr"] if unified else _jupr(rating_delta),
+                **({"points_for": row["points_for"], "point_differential": row["point_differential"],
+                    "upset_wins": row.get("upset_wins", 0)}
+                   if unified else {}),
             }
         )
     output.sort(key=lambda row: (-(row.get("rating") or 0), -(row.get("matches_played") or 0), str(row.get("player_name") or "").lower()))
@@ -564,6 +578,32 @@ def _week_list(matches: list[dict[str, Any]], league: dict[str, Any] | None) -> 
         }
         for week_num in week_nums
     ]
+
+
+def _rank_performance_weeks(weekly, matches, order):
+    games_by_week = defaultdict(list)
+    rows_by_week = defaultdict(list)
+    for game in matches:
+        games_by_week[game["week_num"]].append(game)
+    for row in weekly:
+        rows_by_week[row["week_num"]].append(row)
+    prior = {}
+    for week in sorted(rows_by_week, key=lambda value: value or 0):
+        records = league_records(games_by_week[week])
+        for row in rows_by_week[week]:
+            record = records[row["player_id"]]
+            row.update(
+                points_for=record["points_for"], point_differential=record["point_differential"],
+                rating_delta_jupr=record["rating_gain_jupr"],
+                rating_start_jupr=_jupr(record["starting_rating"]),
+                rating_jupr=_jupr(record["end_rating"]),
+            )
+        for row in rank_records(rows_by_week[week], order):
+            pid = row["player_id"]
+            previous = prior.get(pid)
+            row["prev_rank"] = previous
+            row["rank_delta"] = previous - row["rank"] if previous is not None else None
+            prior[pid] = row["rank"]
 
 
 def _weekly_rating_rankings(expanded: list[dict[str, Any]]) -> dict[tuple[int, int], dict[str, Any]]:
@@ -835,6 +875,12 @@ def _build_resolved_league_results(
     rating_rows = _league_rating_rows(
         supabase, club_id=cid, league_name=selected
     )
+    unified = uses_overall(league_metadata)
+    matches = _league_matches(supabase, club_id=cid, league_name=selected, unified=unified)
+    if unified:
+        from jupr_app.services.admin_league_awards_service import _league_upset_threshold_jupr
+        records = league_records(matches, upset_threshold_jupr=_league_upset_threshold_jupr(league_metadata))
+        rating_rows = project_records(rating_rows, records, players_by_id, historical=include_inactive_ratings)
     rating_standings = _standing_rows(
         supabase,
         club_id=cid,
@@ -843,6 +889,8 @@ def _build_resolved_league_results(
         include_inactive=include_inactive_ratings,
         rating_rows=rating_rows,
     )
+    if unified:
+        rank_records(rating_standings, standings_order(league_metadata))
     league_member_ids = {
         int(row["player_id"])
         for row in rating_standings
@@ -863,12 +911,11 @@ def _build_resolved_league_results(
             if player_id in league_member_ids
         }
     )
-    matches = _league_matches(supabase, club_id=cid, league_name=selected)
     # A played week is a historical record. Current profile/league activity
     # controls season standings and awards, never whether a saved game exists.
     expanded = _expand_matches(matches, history_players)
     weekly = _summarize(expanded, ("week_num", "player_id", "player_name"))
-    weekly_ratings = _weekly_rating_rankings(expanded)
+    weekly_ratings = {} if unified else _weekly_rating_rankings(expanded)
     for row in weekly:
         row.update(
             weekly_ratings.get(
@@ -882,7 +929,9 @@ def _build_resolved_league_results(
                 },
             )
         )
-    weekly.sort(key=lambda row: (row.get("week_num") or 0, -(row.get("wins") or 0), -(row.get("games") or 0), str(row.get("player_name") or "").lower()))
+    if unified:
+        _rank_performance_weeks(weekly, matches, standings_order(league_metadata))
+    weekly.sort(key=lambda row: (row.get("week_num") or 0, (row.get("rank") or 0) if unified else -(row.get("wins") or 0), -(row.get("games") or 0), str(row.get("player_name") or "").lower()))
     match_cumulative = _summarize(expanded, ("player_id", "player_name"))
     match_cumulative.sort(
         key=lambda row: (
