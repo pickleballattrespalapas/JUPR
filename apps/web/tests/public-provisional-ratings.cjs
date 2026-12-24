@@ -17,10 +17,14 @@ const api = {
   } }),
 };
 const imports = {
+  "./PlayerCardActions": { __esModule: true, default: () => null },
+  "./profile.module.css": {},
+  "@/lib/clubSiteServer": { getPublicSiteShell: async () => ({ document: {} }) },
+  "@/lib/clubSite": { visible: () => true },
   "@/lib/api": api,
   "@/lib/publicMatchLabels": { publicSocialEventTypeLabel: value => value },
   "@/components/ClubDisplay": { Display: ({ children }) => children },
-  "@/components/PublicClubLink": { __esModule: true, default: props => React.createElement("a", props) },
+  "@/components/PublicClubLink": { __esModule: true, default: ({ prefetch, ...props }) => React.createElement("a", props) },
   "@/components/PublicLeagueNav": {},
   "@/components/MedalCard": { __esModule: true, default: () => null },
   "@/components/ClubChampionshipHighlights.module.css": {},
