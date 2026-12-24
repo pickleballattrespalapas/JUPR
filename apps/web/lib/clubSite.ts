@@ -168,6 +168,7 @@ export type SiteDocument = {
   visibility: "listed" | "unlisted";
   display: DisplaySettings;
   leaderboard?: LeaderboardSettings;
+  homepage_events?: import("./homepageEvents").HomepageEvent[];
   page_visibility?: Partial<Record<ClubPageKey, PageVisibility>>;
   pages: SitePage[];
 };

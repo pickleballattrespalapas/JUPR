@@ -1,4 +1,7 @@
-
+import PlayerCardActions, { type CardMetric } from "./PlayerCardActions";
+import styles from "./profile.module.css";
+import { getPublicSiteShell } from "@/lib/clubSiteServer";
+import { visible, type DisplayKey } from "@/lib/clubSite";
 import { publicLeagueResultsHref } from "@/components/PublicLeagueNav";
 import MedalCard from "@/components/MedalCard";
 import medalStyles from "@/components/ClubChampionshipHighlights.module.css";
@@ -17,12 +20,6 @@ type SectionKey = "overview" | "ratings" | "positions" | "trophies" | "social" |
 type HistoryKey = "recent" | "all";
 const HISTORY_PAGE_SIZE = 50;
 type PlayerAwardPlacement = LeagueAwardProgressRow & { eligible_count?: number | null };
-type LeaguePosition = {
-  leagueName: string;
-  result: LeagueResultsResponse | null;
-  error: string | null;
-  awards: PlayerAwardPlacement[];
-};
 
 const cardStyle = { border: "1px solid #e2e8f0", borderRadius: "14px", padding: "1rem", background: "white" };
 const thStyle = { textAlign: "left" as const, borderBottom: "1px solid #cbd5e1", padding: "0.6rem", whiteSpace: "nowrap" as const, color: "#475569", fontSize: "0.82rem" };
@@ -100,7 +97,7 @@ function teamLabel(clubSlug: string, players: Array<{ id?: string | number | nul
 }
 
 function matchScore(match: PublicMatch): string {
-  return match.score_t1 == null && match.score_t2 == null ? "—" : `${match.score_t1 ?? 0}–${match.score_t2 ?? 0}`;
+  return match.score_t1 == null || match.score_t2 == null ? "—" : `${match.score_t1}–${match.score_t2}`;
 }
 
 function sectionVisible(active: SectionKey, section: SectionKey): boolean {
@@ -113,7 +110,7 @@ function gameLabel(value: number): string {
 
 function isLeagueName(value?: string | null): value is string {
   const normalized = String(value || "").trim().toLowerCase();
-  return Boolean(normalized) && normalized !== "popup" && normalized !== "pop up";
+  return Boolean(normalized) && !["overall", "popup", "pop up"].includes(normalized) && !normalized.startsWith("tournament ·");
 }
 
 function playerAwardPlacements(result: LeagueResultsResponse | null, playerId: string | number): PlayerAwardPlacement[] {
@@ -162,7 +159,7 @@ function RatingTrend({ points, clubSlug }: { points: PublicRatingHistoryPoint[];
   })).filter((item) => item.coordinates.length > 0);
   return (
     <div data-testid="player-rating-trend" style={{ overflowX: "auto" }}>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Separate doubles and singles JUPR trends by rated match" style={{ width: "100%", minWidth: "560px", height: "auto", border: "1px solid #e2e8f0", borderRadius: "10px", background: "#f8fafc" }}>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Separate doubles and singles JUPR trends by rated match" style={{ width: "100%", height: "auto", border: "1px solid #e2e8f0", borderRadius: "10px", background: "#f8fafc" }}>
         <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} stroke="#cbd5e1" />
         {series.map((item) => item.coordinates.length > 1 ? <polyline key={item.format} data-rating-series={item.format} points={item.coordinates.map(({ x, y }) => `${x},${y}`).join(" ")} fill="none" stroke={item.color} strokeWidth="4" strokeLinejoin="round" /> : null)}
         {series.flatMap((item) => item.coordinates.map(({ point, x, y }) => <circle key={`${item.format}-${point.match_id ?? point.match_number}-${point.match_number}`} data-rating-point={item.format} cx={x} cy={y} r="5" fill={item.color}><title>{`${formatDate(point.date)} · ${item.label} · ${ratingLabel(point.rating_after_jupr)}`}</title></circle>))}
@@ -173,23 +170,78 @@ function RatingTrend({ points, clubSlug }: { points: PublicRatingHistoryPoint[];
   );
 }
 
+function Metrics({ items }: { items: CardMetric[] }) {
+  if (!items.length) return null;
+  return (
+    <dl className={styles.metrics}>
+      {items.map(({ label, value }) => (
+        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+      ))}
+    </dl>
+  );
+}
+
+function recentGame(match: PublicMatch, id: string | number, scores: boolean) {
+  const result = match.player_result === "win" ? "W" : match.player_result === "loss" ? "L" : "—";
+  const side = (member: { id?: string | number | null }) => String(member.id) === String(id);
+  let score = "";
+  if (scores && match.score_t1 != null && match.score_t2 != null) {
+    if (match.team_1.some(side)) score = `${match.score_t1}–${match.score_t2}`;
+    else if (match.team_2.some(side)) score = `${match.score_t2}–${match.score_t1}`;
+  }
+  const outcome = result === "W" ? "Win" : result === "L" ? "Loss" : "Result unavailable";
+  const label = [outcome, score, match.match_format_label, formatDate(match.date)].filter(Boolean).join(", ");
+  return { id: match.id, result, score, label };
+}
+
+function LeaguePicker({ path, section, names, current, history }: {
+  path: string; section: "positions" | "matches"; names: string[]; current: string | null; history?: HistoryKey;
+}) {
+  if (!names.length) return null;
+  if (names.length === 1 && section === "positions") return <h2 className={styles.leagueTitle}>{current}</h2>;
+  return (
+    <form className={styles.picker} action={path} method="get">
+      <input type="hidden" name="section" value={section} />
+      {history === "all" && <input type="hidden" name="history" value="all" />}
+      <select key={current} name="league" aria-label={section === "matches" ? "Filter matches by league" : "League"} defaultValue={current || ""}>
+        {section === "matches" && <option value="">All leagues</option>}
+        {names.map(name => <option key={name} value={name}>{name}</option>)}
+      </select>
+      <button type="submit">{section === "matches" ? "Filter" : "View league"}</button>
+    </form>
+  );
+}
+
 export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
   const searchParams = await props.searchParams;
   const params = await props.params;
   const { clubSlug, playerId } = params;
-  const section = normalizeSection(firstParam(searchParams, "section"));
-  const selectedLeague = firstParam(searchParams, "league");
-  const historyView = normalizeHistory(firstParam(searchParams, "history"));
+  // The club layout and metadata already use this request-cached shell.
+  const site = await getPublicSiteShell(clubSlug);
+  const show = (field: DisplayKey) => visible(site?.document.display, field);
+  const pages = site?.document.page_visibility;
+  const enabled: Record<SectionKey, boolean> = {
+    overview: true, positions: show("profile_positions"), matches: show("profile_matches"),
+    trophies: show("profile_trophies"), ratings: show("profile_ratings") && show("ratings"), social: show("profile_social"),
+  };
+  const requestedSection = normalizeSection(firstParam(searchParams, "section"));
+  const section = enabled[requestedSection] ? requestedSection : "overview";
+  const requestedLeague = firstParam(searchParams, "league") || null;
+  const selectedLeague = section === "matches" ? requestedLeague : null;
+  const historyView = section === "matches" ? normalizeHistory(firstParam(searchParams, "history")) : "recent";
   const requestedPage = Number(firstParam(searchParams, "page") || 1);
   const historyPage = historyView === "all" && Number.isSafeInteger(requestedPage) && requestedPage > 0 && Number.isSafeInteger(requestedPage * HISTORY_PAGE_SIZE) ? requestedPage : 1;
-  const { data, error } = await getClubPlayerProfile(clubSlug, playerId, { recent: 12, history: HISTORY_PAGE_SIZE, offset: (historyPage - 1) * HISTORY_PAGE_SIZE, league: selectedLeague, trophyDetails: section === "trophies" });
+  const { data, error } = await getClubPlayerProfile(clubSlug, playerId, {
+    recent: section === "matches" ? 12 : 5, history: historyView === "all" ? HISTORY_PAGE_SIZE : 12,
+    offset: (historyPage - 1) * HISTORY_PAGE_SIZE, league: selectedLeague, trophyDetails: section === "trophies",
+  });
   const player = data?.player;
 
   if (error || !player || !data) {
     return (
       <section data-testid="player-profile-error-state">
         <h1>Player unavailable</h1>
-        <p style={{ color: "#b91c1c" }}>We couldn&apos;t load this player profile. Please try again shortly.</p>
+        <p style={{ color: "#b91c1c" }}>We couldn’t load this player profile. Please try again shortly.</p>
         <p><Link href={`/clubs/${clubSlug}/players`}>Back to players</Link></p>
       </section>
     );
@@ -208,155 +260,282 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
   const social = data.social;
   const verifiedLabel = data.verified_updates.status === "enabled" ? "Player updates are on" : data.verified_updates.status === "pending" ? "Player update request is pending" : "Player updates are available";
   const verifiedAction = data.verified_updates.can_request
-    ? <Link href={`/clubs/${clubSlug}/verified-updates?player_id=${encodeURIComponent(String(player.id))}`}>Request player updates</Link>
+    ? <Link prefetch={false} href={`/clubs/${clubSlug}/verified-updates?player_id=${encodeURIComponent(String(player.id))}`}>Request player updates</Link>
     : data.verified_updates.status === "pending"
       ? <span>Club staff will review this request.</span>
       : <span>Use the preferences link in a player update email to manage notifications.</span>;
-  const leaguePositions: LeaguePosition[] = section === "positions"
-    ? await Promise.all(leaguePositionNames.map(async (leagueName) => {
-      const response = await getClubLeagueResults(clubSlug, leagueName, null, player.id);
-      const result = response.data;
-      return {
-        leagueName,
-        result,
-        error: response.error,
-        awards: playerAwardPlacements(result, player.id)
-      };
-    }))
-    : [];
+  const path = pageHref({ clubSlug, playerId });
+  const name = data.identity.display_name;
+  const club = data.club?.name || site?.document.name || clubSlug;
+  const playerKey = encodeURIComponent(String(player.id));
+  const standingHref = `/clubs/${clubSlug}/leaderboards?player=${playerKey}${player.is_active === false ? "&status=all" : ""}#leaderboard-player-${playerKey}`;
+  const sectionLink = (view: SectionKey, label: string) => {
+    if (!enabled[view]) return null;
+    const league = view === "positions" || view === "matches" ? requestedLeague : null;
+    return (
+      <Link data-testid={`player-section-${view}`} prefetch={false} aria-current={view === section ? "page" : undefined}
+        href={pageHref({ clubSlug, playerId, section: view, league, history: view === "matches" ? historyView : null })}>
+        {label}
+      </Link>
+    );
+  };
+  const record = (wins?: number | null, losses?: number | null): CardMetric[] => [
+    ...(show("records") ? [{ label: "Record", value: `${wins ?? 0}–${losses ?? 0}` }] : []),
+    ...(show("win_percentage") ? [{ label: "Win rate", value: pctLabel(wins, losses) }] : []),
+  ];
+  const doubles: CardMetric[] = [
+    ...(show("ratings") ? [{ label: "Overall rating", value: ratingLabel(player.rating_jupr, "Not rated") }] : []),
+    ...record(player.wins, player.losses),
+  ];
+  const singles: CardMetric[] = show("singles") ? [
+    ...(show("ratings") ? [{ label: "Rating", value: ratingLabel(player.singles_rating_jupr, "Not rated") }] : []),
+    ...record(player.singles_wins, player.singles_losses),
+  ] : [];
+  const honors = enabled.trophies ? `${trophies.length} major ${trophies.length === 1 ? "honor" : "honors"}` : "";
+  const games = enabled.matches ? data.recent_matches.slice(0, 5).map(match => recentGame(match, player.id, show("result_scores"))) : [];
+  const showStanding = pages?.leaderboards !== "private" && show("ratings") && player.rating_jupr != null;
 
-  const summaryCards = (
-<div data-testid="player-summary-cards" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))", gap: "0.75rem", marginBottom: "1rem" }}>
-        <Display field="ratings"><article style={cardStyle}><strong>Doubles / overall</strong><div style={{ fontSize: "1.8rem", fontWeight: 800 }}>{ratingLabel(player.rating_jupr, "Not rated")}</div></article></Display>
-        <Display field="singles"><article style={cardStyle}><strong>Singles</strong><div style={{ fontSize: "1.8rem", fontWeight: 800 }}>{ratingLabel(player.singles_rating_jupr, "Not rated")}</div></article></Display>
-        <Display field="records"><article style={cardStyle}><strong>Doubles record</strong><div style={{ fontSize: "1.8rem", fontWeight: 800 }}>{player.wins ?? 0}-{player.losses ?? 0}</div><small>{pctLabel(player.wins, player.losses)}</small></article></Display>
-        <Display field="singles"><article style={cardStyle}><strong>Singles record</strong><div style={{ fontSize: "1.8rem", fontWeight: 800 }}>{player.singles_wins ?? 0}-{player.singles_losses ?? 0}</div><small>{pctLabel(player.singles_wins, player.singles_losses)}</small></article></Display>
-        <Display field="profile_trophies"><article style={cardStyle}><strong>Major honors</strong><div style={{ fontSize: "1.8rem", fontWeight: 800 }}>{trophies.length}</div><small>Trophy case</small></article></Display>
-        <Display field="last_played"><article style={cardStyle}><strong>Last played</strong><div style={{ fontSize: "1.35rem", fontWeight: 800 }}>{formatDate(player.last_game_at)}</div><small>{player.is_active === false ? "Inactive" : "Active"}</small></article></Display>
-      </div>
-  );
+  // A profile can span many seasons. Only read results for one actual league
+  // when the visitor explicitly opens Leagues, never for an overview or export.
+  const leagueName = section !== "positions" ? null
+    : requestedLeague && leaguePositionNames.includes(requestedLeague) ? requestedLeague
+    : data.recent_matches.find(match => match.league && leaguePositionNames.includes(match.league))?.league ?? leaguePositionNames[0] ?? null;
+  const response = leagueName ? await getClubLeagueResults(clubSlug, leagueName, null, player.id) : null;
+  const result = response?.error ? null : response?.data;
+  const summary = result?.player_summary;
+  const correctLeague = (!result?.selected_league || result.selected_league === leagueName)
+    && (!result?.league?.name || result.league.name === leagueName);
+  const stats = summary && correctLeague && String(summary.player_id) === String(player.id) ? summary : null;
+  const minimum = result?.league?.min_games;
+  const credit = result?.award_progress.rain_game_credits?.[String(player.id)]
+    ?? result?.standings?.find(row => String(row.player_id) === String(player.id))?.rain_game_credit ?? 0;
+  const needed = minimum != null && stats?.games != null ? Math.max(0, minimum - stats.games - credit) : null;
+  const placements = stats && result ? playerAwardPlacements(result, player.id).filter(award => {
+    if (!show("win_percentage") && /win_pct/.test(award.category_key)) return false;
+    if (!show("records") && /most_wins/.test(award.category_key)) return false;
+    return show("ratings") || !/rating/.test(award.category_key);
+  }) : [];
+  const leagueMetrics = stats ? [
+    ...record(stats.wins, stats.losses),
+    ...(show("match_counts") ? [{ label: "Games", value: String(stats.games ?? "—") }] : []),
+  ] : [];
 
   return (
-    <section data-testid="player-profile">
-      <p style={{ margin: "0 0 0.5rem", color: "#2563eb", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", fontSize: "0.78rem" }}>{data.club?.name ?? clubSlug} · Player profile</p>
-      <h1 style={{ marginTop: 0 }}>{data.identity.display_name}</h1>
-      <PublicControls navigation resetKey={`${section}:${selectedLeague}:${historyView}`} context={[section === "positions" ? "League positions" : section === "trophies" ? "Trophy case" : section[0].toUpperCase() + section.slice(1), section === "matches" ? historyView === "all" ? "Full history" : "Recent matches" : "", section === "matches" ? selectedLeague || "All leagues" : ""].filter(Boolean).join(" · ")}>
-<p style={{ color: "#475569", maxWidth: "820px" }}>View this player&apos;s ratings, match history, awards, frequent partners and opponents, and Club Social results.</p>
-
-      <article data-testid="player-public-identity" style={{ ...cardStyle, background: "#eff6ff", marginBottom: "1rem" }}>
-        <strong>{verifiedLabel}</strong>
-        <p style={{ margin: "0.35rem 0", color: "#334155" }}>This profile shows the player&apos;s approved public name. Contact information and other private details are not shown.</p>
-        {verifiedAction}
-        <span style={{ color: "#64748b" }}> · </span><Link href="/profile-privacy">Request an alias or privacy review</Link>
-      </article>
-
-      <nav aria-label="Player profile sections" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}>
-        {(["overview", "ratings", "positions", "trophies", "social", "matches"] as SectionKey[]).map((item) => (
-          <Display key={item} field={item === "overview" ? "result_summary" : `profile_${item}`}><Link data-testid={`player-section-${item}`} aria-current={item === section ? "page" : undefined} href={pageHref({ clubSlug, playerId, section: item, league: selectedLeague, history: historyView })} style={{ ...pillStyle, background: item === section ? "#dbeafe" : "white", fontWeight: item === section ? 800 : 600 }}>
-            {item === "overview" ? "Overview" : item === "positions" ? "League positions" : item === "trophies" ? "Trophy case" : item[0].toUpperCase() + item.slice(1)}
-          </Link></Display>
-        ))}
-        <Link href={`/clubs/${clubSlug}/verified-updates?player_id=${encodeURIComponent(String(player.id))}`} style={{ ...pillStyle, background: "white", fontWeight: 700 }}>Request verified updates</Link>
+    <section data-testid="player-profile" className={styles.profile}>
+      <header className={styles.header}>
+        <Link prefetch={false} href={`/clubs/${clubSlug}/players`}>‹ All players</Link>
+        <h1>{name}</h1>
+        <p>{club}</p>
+        {(show("last_played") || show("player_status")) && <small>{[
+          show("last_played") && player.last_game_at && `Last played ${formatDate(player.last_game_at)}`,
+          show("player_status") && (player.is_active === false ? "Inactive" : "Active"),
+        ].filter(Boolean).join(" · ")}</small>}
+      </header>
+      <nav className={styles.tabs} aria-label="Player profile sections">
+        {sectionLink("overview", "Overview")}
+        {sectionLink("matches", "Matches")}
+        {sectionLink("positions", "Leagues")}
+        {sectionLink("trophies", "Trophies")}
+        {sectionLink("social", "Club Social")}
       </nav>
 
-      {section === "matches" ? <>
-<div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
-            <Link data-testid="player-history-recent" aria-current={historyView === "recent" ? "page" : undefined} href={pageHref({ clubSlug, playerId, section: "matches", league: selectedLeague, history: "recent" })} style={{ ...pillStyle, background: historyView === "recent" ? "#dcfce7" : "white" }}>Recent {data.history.recent_limit}</Link>
-            <Link data-testid="player-history-all" aria-current={historyView === "all" ? "page" : undefined} href={pageHref({ clubSlug, playerId, section: "matches", league: selectedLeague, history: "all" })} style={{ ...pillStyle, background: historyView === "all" ? "#dcfce7" : "white" }}>Full history ({historyTotal})</Link>
-          </div>
-          {leagues.length ? <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}><Link href={pageHref({ clubSlug, playerId, section: "matches", history: historyView })} style={{ ...pillStyle, background: !selectedLeague ? "#dbeafe" : "white" }}>All leagues</Link>{leagues.map((league) => <Link key={league} href={pageHref({ clubSlug, playerId, section: "matches", league, history: historyView })} style={{ ...pillStyle, background: selectedLeague === league ? "#dbeafe" : "white" }}>{league}</Link>)}</div> : null}
-          </> : null}
-{section !== "overview" ? <>
-{summaryCards}
-
-      </> : null}
-</PublicControls>
-{section === "overview" ? <>
-{summaryCards}
-
-      </> : null}
-
-      {sectionVisible(section, "overview") ? (
-        <section data-testid="player-overview" style={{ display: "grid", gap: "1rem", marginBottom: "1rem" }}>
-          <article style={cardStyle}>
-            <h2 style={{ marginTop: 0 }}>Player overview</h2>
-            <p style={{ color: "#475569", marginBottom: 0 }}>
-              Browse ratings, league positions, major honors, Club Social results, and match history without leaving this player&apos;s profile.
-            </p>
-          </article>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "0.75rem" }}>
-            <article style={cardStyle}><strong>League positions</strong><p style={{ color: "#475569" }}>Award standings, league rating, record, and qualification status for each league.</p><Link href={pageHref({ clubSlug, playerId, section: "positions" })}>Open league positions</Link></article>
-            <article style={cardStyle}><strong>Trophy case</strong><p style={{ color: "#475569" }}>Top-three tournament podiums and end-of-league awards.</p><Link href={pageHref({ clubSlug, playerId, section: "trophies" })}>Open trophy case</Link></article>
-          </div>
-        </section>
-      ) : null}
-
-<Display field="profile_positions">      {sectionVisible(section, "positions") ? (
-        <section id="positions" data-testid="player-league-positions" style={{ display: "grid", gap: "1rem", marginBottom: "1rem" }}>
-          <article style={cardStyle}>
-            <h2 style={{ marginTop: 0 }}>League positions</h2>
-            <p style={{ color: "#475569", marginBottom: 0 }}>See this player&apos;s league rating, record, award standing, and eligibility.</p>
-          </article>
-          {leaguePositions.length === 0 ? <article style={cardStyle}>No league positions yet.</article> : leaguePositions.map((position) => {
-            const summary = position.result?.player_summary;
-            const minimumGames = Number(position.result?.league?.min_games ?? 0);
-            const games = Number(summary?.games ?? 0);
-            const eligible = minimumGames <= 0 || games >= minimumGames;
-            const needed = Math.max(0, minimumGames - games);
-            return (
-              <article key={position.leagueName} style={cardStyle} data-testid="player-league-position">
-                <h3 style={{ marginTop: 0 }}>{position.leagueName}</h3>
-                {position.error || !summary ? <p style={{ color: "#92400e" }}>We can’t show this player’s league position right now.</p> : <>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: "0.65rem", marginBottom: "0.85rem" }}>
-                    <div><strong>League rating</strong><br />{ratingLabel(summary.rating_jupr, "Not rated")}</div>
-                    <div><strong>Record</strong><br />{summary.wins ?? 0}-{summary.losses ?? 0}</div>
-                    <div><strong>Qualification</strong><br />{eligible ? `Eligible (${gameLabel(games)})` : `${gameLabel(needed)} needed`}</div>
-                  </div>
-                  <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: "0.75rem" }}>
-                    <strong>Award standings</strong>
-                    {position.awards.length ? <ul style={{ marginBottom: 0 }}>{position.awards.map((award) => <li key={`${award.category_key}-${award.rank}`}>{award.category_label} — #{award.rank ?? "—"}{award.eligible_count ? ` of ${award.eligible_count} eligible` : ""} · {award.metric_display || "—"}{award.is_co_winner ? " · tied" : ""}</li>)}</ul> : <p style={{ color: "#475569", marginBottom: 0 }}>{eligible ? "No award standing is available yet." : `Awards become eligible after ${gameLabel(minimumGames)}.`}</p>}
-                  </div>
-                </>}
+      {section === "overview" ? (
+        <section data-testid="player-overview">
+          <div data-testid="player-summary-cards" className={styles.stack}>
+            {doubles.length > 0 && (
+              <article className={styles.box}>
+                <div className={styles.heading}>
+                  <h2>Doubles</h2>
+                  {sectionLink("ratings", "Rating history")}
+                </div>
+                <Metrics items={doubles} />
+                {showStanding && <div className={styles.footer}>
+                  <Link data-testid="player-standing" prefetch={false} href={standingHref}>View my standing →</Link>
+                </div>}
               </article>
-            );
-          })}
-        </section>
-      ) : null}</Display>
+            )}
 
-<Display field="profile_ratings">      {sectionVisible(section, "ratings") ? (
-        <section id="ratings" data-testid="player-ratings" style={{ display: "grid", gap: "1rem", marginBottom: "1rem" }}>
+            {singles.length > 0 && (
+              <details data-testid="player-singles" className={styles.box}>
+                <summary>Singles{show("ratings") && <strong>{ratingLabel(player.singles_rating_jupr, "Not rated")}</strong>}</summary>
+                <Metrics items={singles} />
+                {player.singles_matches_played === 0 && <p className={styles.note}>No rated singles games yet.</p>}
+              </details>
+            )}
+
+            {enabled.trophies && (
+              <article className={styles.box}>
+                <div className={styles.row}>
+                  <h2>Achievements</h2>
+                  <Link prefetch={false} href={pageHref({ clubSlug, playerId, section: "trophies" })}>Trophy case →</Link>
+                </div>
+                <p className={styles.note}>{honors}</p>
+              </article>
+            )}
+
+            {enabled.matches && (
+              <article className={styles.box} data-testid="player-recent-games">
+                <div className={styles.heading}>
+                  <h2>{games.length === 5 ? "Last 5 games" : "Recent games"}</h2>
+                  <Link prefetch={false} data-testid="player-all-matches" href={pageHref({ clubSlug, playerId, section: "matches", history: "all" })}>All matches</Link>
+                </div>
+                {games.length ? (
+                  <>
+                    <ol className={styles.form} aria-label="Game results, newest first">
+                      {games.map(({ id, score, result, label }, index) => {
+                        const content = <><strong>{result}</strong>{score && <small>{score}</small>}</>;
+                        return <li key={id ?? index}>
+                          {id != null && pages?.matches !== "private"
+                            ? <Link href={`/clubs/${clubSlug}/matches/${encodeURIComponent(String(id))}`} aria-label={label} title={label} prefetch={false}>{content}</Link>
+                            : <span aria-label={label} title={label}>{content}</span>}
+                        </li>;
+                      })}
+                    </ol>
+                    <small className={styles.caption}>Newest first</small>
+                  </>
+                ) : <p className={styles.row}>No games yet.</p>}
+              </article>
+            )}
+          </div>
+          {site && pages?.players !== "private" && <PlayerCardActions key={path} card={{
+            name, club, path, doubles, singles, honors, form: games.map(game => game.result),
+          }} />}
+        </section>
+      ) : (
+        <div className={styles.summary} data-testid="player-summary-cards">
+          {show("ratings") && <div><strong>Doubles / overall</strong><div>{ratingLabel(player.rating_jupr, "Not rated")}</div></div>}
+          {show("ratings") && show("singles") && <div><strong>Singles</strong><div>{ratingLabel(player.singles_rating_jupr, "Not rated")}</div></div>}
+          {enabled.trophies && <div><strong>Major honors</strong><div>{trophies.length}</div></div>}
+          {sectionLink("ratings", "Rating history")}
+        </div>
+      )}
+
+      {section === "positions" && (
+        <section id="positions" data-testid="player-league-positions" className={styles.stack}>
+          <LeaguePicker path={path} section="positions" names={leaguePositionNames} current={leagueName} />
+          {!leagueName ? <article className={styles.box}><p className={styles.row}>No league positions yet.</p></article> : (
+            <>
+              <article className={styles.box} data-testid="player-league-position">
+                <div className={styles.heading}>
+                  <h2>League stats</h2>
+                  {result?.league?.match_format === "singles" && <strong>Singles</strong>}
+                </div>
+                {!stats ? <p className={styles.row}>We can’t show this player’s league position right now.</p> : (
+                  <>
+                    <Metrics items={leagueMetrics} />
+                    {show("ratings") && <div className={styles.footer}>League rating <strong>{ratingLabel(stats.rating_jupr, "Not rated")}</strong></div>}
+                    {show("qualification") && needed != null && (
+                      <div className={styles.footer}>
+                        <span>Award eligibility
+                          {show("match_counts") && minimum != null && minimum > 0 && (
+                            <small>{gameLabel(minimum)} required{credit > 0 ? ` · ${credit} rain ${credit === 1 ? "credit" : "credits"}` : ""}</small>
+                          )}
+                        </span>
+                        {needed === 0 ? <strong className={styles.eligible}>Qualified</strong>
+                          : <strong>{show("match_counts") ? `${gameLabel(needed)} needed` : "Not yet qualified"}</strong>}
+                      </div>
+                    )}
+                  </>
+                )}
+              </article>
+              {stats && (
+                <article className={styles.box}>
+                  <div className={styles.heading}><h2>Award standings</h2></div>
+                  {placements.length ? <ul className={styles.awards}>
+                    {placements.map(award => (
+                      <li key={`${award.category_key}-${award.rank}`}>
+                        <span>{award.category_label}{award.metric_display && (show("rating_changes") || !/improved|gain/.test(award.category_key)) && <small>{award.metric_display}</small>}</span>
+                        <strong>{award.rank != null ? `#${award.rank}` : "—"}{award.is_co_winner ? " (tie)" : ""}
+                          {show("qualification") && !!award.eligible_count && <small>of {award.eligible_count} eligible</small>}
+                        </strong>
+                      </li>
+                    ))}
+                  </ul> : <p className={styles.row}>No award standings for this player yet.</p>}
+                </article>
+              )}
+              <div className={styles.actions}>
+                {pages?.leagues !== "private" && <Link prefetch={false} href={publicLeagueResultsHref(clubSlug, leagueName, "overall")}>Full league standings →</Link>}
+                {enabled.matches && <Link data-testid="player-league-matches" prefetch={false} href={pageHref({ clubSlug, playerId, section: "matches", league: leagueName, history: "all" })}>View league matches →</Link>}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      <Display field="profile_ratings">{sectionVisible(section, "ratings") ? (
+        <section id="ratings" data-testid="player-ratings" className={styles.stack}>
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>Rating history</h2>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0.65rem", marginBottom: "1rem" }}>
               <div><strong>Starting JUPR</strong><br />{ratingLabel(data.rating_summary.starting_rating_jupr, "Not rated")}</div>
               <div><strong>Highest JUPR</strong><br />{ratingLabel(data.rating_summary.highest_rating_jupr, "Not rated")}</div>
               <div><strong>Lowest JUPR</strong><br />{ratingLabel(data.rating_summary.lowest_rating_jupr, "Not rated")}</div>
-              <div><strong>Last 10</strong><br />{data.rating_summary.last_10_record}</div>
-              <div><strong>Change over last 10</strong><br />{signedRating(data.rating_summary.last_10_delta_jupr)}</div>
-              <div><strong>Current streak</strong><br />{data.rating_summary.current_streak ?? "—"}</div>
+              {show("records") && <div><strong>Last 10</strong><br />{data.rating_summary.last_10_record}</div>}
+              {show("rating_changes") && <div><strong>Change over last 10</strong><br />{signedRating(data.rating_summary.last_10_delta_jupr)}</div>}
+              {show("records") && <div><strong>Current streak</strong><br />{data.rating_summary.current_streak ?? "—"}</div>}
             </div>
-            <RatingTrend points={data.rating_history} clubSlug={clubSlug} />
+            <RatingTrend points={data.rating_history.filter(point => show("singles") || point.match_format !== "singles")} clubSlug={clubSlug} />
           </article>
 
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>Format breakdown</h2>
-            <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", minWidth: "600px" }}><thead><tr><th style={thStyle}>Format</th><th style={thStyle}>Matches</th><th style={thStyle}>Record</th><th style={thStyle}>Win %</th><th style={thStyle}>Rating change</th></tr></thead><tbody>
-              {data.rating_breakdowns.map((row) => <tr key={row.format} data-testid="player-format-row"><td style={tdStyle}>{row.label}</td><td style={tdStyle}>{row.matches}</td><td style={tdStyle}>{row.wins}-{row.losses}</td><td style={tdStyle}>{row.win_pct?.toFixed(1) ?? "—"}%</td><td style={tdStyle}>{signedRating(row.rating_delta_jupr)}</td></tr>)}
-            </tbody></table></div>
+            <div className={styles.table}>
+              <table>
+                <thead><tr>
+                  <th>Format</th>
+                  {show("match_counts") && <th>Matches</th>}
+                  {show("records") && <th>Record</th>}
+                  {show("win_percentage") && <th>Win %</th>}
+                  {show("rating_changes") && <th>Rating change</th>}
+                </tr></thead>
+                <tbody>
+                  {data.rating_breakdowns.filter(row => show("singles") || row.format !== "singles").map(row => (
+                    <tr key={row.format} data-testid="player-format-row" className={styles.breakdown}>
+                      <td>{row.label}</td>
+                      {show("match_counts") && <td data-label="Matches">{row.matches}</td>}
+                      {show("records") && <td data-label="Record">{row.wins}–{row.losses}</td>}
+                      {show("win_percentage") && <td data-label="Win %">{row.win_pct == null ? "—" : `${row.win_pct.toFixed(1)}%`}</td>}
+                      {show("rating_changes") && <td data-label="Change">{signedRating(row.rating_delta_jupr)}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </article>
 
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>League rating breakdown</h2>
-            {leagueRatings.length === 0 ? <p style={{ color: "#475569" }}>No league-specific ratings yet.</p> : (
-              <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", minWidth: "700px" }}><thead><tr><th style={thStyle}>League</th><th style={thStyle}>JUPR</th><th style={thStyle}>Gain</th><th style={thStyle}>Matches</th><th style={thStyle}>Record</th><th style={thStyle}>Status</th></tr></thead><tbody>
-                {leagueRatings.map((row, index) => <tr key={`${row.league_name ?? "league"}-${index}`}><td style={tdStyle}>{row.league_name ?? "Overall"}</td><td style={tdStyle}>{ratingLabel(row.rating_jupr, "Not rated")}</td><td style={tdStyle}>{signedRating(row.rating_gain_jupr)}</td><td style={tdStyle}>{row.matches_played ?? 0}</td><td style={tdStyle}>{row.wins ?? 0}-{row.losses ?? 0}</td><td style={tdStyle}>{row.is_active === false ? "Inactive" : "Active"}</td></tr>)}
-              </tbody></table></div>
+            {leagueRatings.length === 0 ? <p style={{ color: "#475569" }}>No league results yet.</p> : (
+              <div className={styles.table}>
+                <table>
+                  <thead><tr>
+                    <th>League</th><th>JUPR</th>
+                    {show("rating_changes") && <th>Gain</th>}
+                    {show("match_counts") && <th>Matches</th>}
+                    {show("records") && <th>Record</th>}
+                    {show("player_status") && <th>Status</th>}
+                  </tr></thead>
+                  <tbody>
+                    {leagueRatings.map((row, index) => (
+                      <tr key={`${row.league_name ?? "league"}-${index}`} className={styles.breakdown}>
+                        <td>{row.league_name ?? "Overall"}
+                        </td>
+                        <td data-label="JUPR">{ratingLabel(row.rating_jupr, "Not rated")}</td>
+                        {show("rating_changes") && <td data-label="Gain">{signedRating(row.rating_gain_jupr)}</td>}
+                        {show("match_counts") && <td data-label="Matches">{row.matches_played ?? 0}</td>}
+                        {show("records") && <td data-label="Record">{row.wins ?? 0}–{row.losses ?? 0}</td>}
+                        {show("player_status") && <td data-label="Status">{row.is_active === false ? "Inactive" : "Active"}</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </article>
         </section>
       ) : null}</Display>
 
-<Display field="profile_trophies">      {sectionVisible(section, "trophies") ? (
+      <Display field="profile_trophies">{sectionVisible(section, "trophies") ? (
         <section id="trophies" data-testid="player-trophies" style={{ display: "grid", gap: "1rem", marginBottom: "1rem" }}>
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>Trophy case</h2>
@@ -381,7 +560,7 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
         </section>
       ) : null}</Display>
 
-<Display field="profile_social">      {sectionVisible(section, "social") ? (
+      <Display field="profile_social">{sectionVisible(section, "social") ? (
         <section id="social" data-testid="player-social" style={{ ...cardStyle, marginBottom: "1rem" }}>
           <h2 style={{ marginTop: 0 }}>Club Social results</h2>
           {social.available ? <p><strong>{social.identity.linked ? "Club Social activity is connected to this profile." : "No Club Social activity is connected to this profile."}</strong></p> : null}
@@ -408,13 +587,47 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
         </section>
       ) : null}</Display>
 
-<Display field="profile_matches">      {sectionVisible(section, "matches") ? (
+      <Display field="profile_matches">{sectionVisible(section, "matches") ? (
         <section id="matches" data-testid="player-match-history" style={cardStyle}>
           <h2 style={{ marginTop: 0 }}>{historyView === "all" ? "Full match history" : "Recent matches"}</h2>
-          <p style={{ color: "#475569" }}>Each match is labeled Singles or Doubles. Rating changes appear when they&apos;re available.</p>
-          {matches.length === 0 ? <p data-testid="player-match-empty" style={{ color: "#475569" }}>No matches match this view.</p> : <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", minWidth: "1040px" }}><thead><tr><th style={thStyle}>Date</th><th style={thStyle}>Format</th><th style={thStyle}>Result</th><th style={thStyle}>Team 1</th><th style={thStyle}>Score</th><th style={thStyle}>Team 2</th><th style={thStyle}>JUPR before → after</th><th style={thStyle}>League</th></tr></thead><tbody>
-            {matches.map((match, index) => { const detailHref = match.id != null ? `/clubs/${clubSlug}/matches/${match.id}` : `/clubs/${clubSlug}/matches`; return <tr key={`${match.id ?? index}`} data-testid="player-match-row" data-format={match.match_format ?? "doubles"}><td style={tdStyle}><Link href={detailHref}>{formatDate(match.date)}</Link></td><td style={tdStyle}>{match.match_format_label ?? (match.match_format === "singles" ? "Singles" : "Doubles")}</td><td style={tdStyle}>{match.player_result === "win" ? "Win" : match.player_result === "loss" ? "Loss" : "—"}</td><td style={tdStyle}>{teamLabel(clubSlug, match.team_1)}</td><td style={tdStyle}><Link href={detailHref}>{matchScore(match)}</Link></td><td style={tdStyle}>{teamLabel(clubSlug, match.team_2)}</td><td style={tdStyle}>{match.rating_scope === "unrated" ? "Not rated" : <>{ratingLabel(match.player_rating_before_jupr)} → {ratingLabel(match.player_rating_after_jupr)} ({signedRating(match.player_rating_delta_jupr)})</>}</td><td style={tdStyle}>{match.league ?? "—"}</td></tr>; })}
-          </tbody></table></div>}
+          <nav className={styles.views} aria-label="Match history">
+            <Link data-testid="player-history-recent" aria-current={historyView === "recent" ? "page" : undefined} href={pageHref({ clubSlug, playerId, section: "matches", league: selectedLeague, history: "recent" })}>Recent {data.history.recent_limit}</Link>
+            <Link data-testid="player-history-all" aria-current={historyView === "all" ? "page" : undefined} href={pageHref({ clubSlug, playerId, section: "matches", league: selectedLeague, history: "all" })}>Full history ({historyTotal})</Link>
+          </nav>
+          <LeaguePicker path={path} section="matches" names={leagues} current={selectedLeague} history={historyView} />
+          {matches.length === 0 ? <p data-testid="player-match-empty" style={{ color: "#475569" }}>No matches match this view.</p> : (
+            <div className={styles.table} aria-label="Match results" role="region">
+              <table>
+                <thead><tr>
+                  <th>Date</th><th>Format</th><th>Result</th><th>Team 1</th>
+                  {show("result_scores") && <th>Score</th>}
+                  <th>Team 2</th>
+                  {show("ratings") && show("rating_changes") && <th>JUPR before → after</th>}
+                  <th>League</th>
+                </tr></thead>
+                <tbody>{matches.map((match, index) => {
+                  const detailHref = match.id != null ? `/clubs/${clubSlug}/matches/${match.id}` : `/clubs/${clubSlug}/matches`;
+                  return <tr key={match.id ?? index} data-testid="player-match-row" data-format={match.match_format ?? "doubles"}>
+                    <td><Link prefetch={false} href={detailHref}>{formatDate(match.date)}</Link></td>
+                    <td>{match.match_format_label ?? (match.match_format === "singles" ? "Singles" : "Doubles")}</td>
+                    <td>{match.player_result === "win" ? "Win" : match.player_result === "loss" ? "Loss" : "—"}</td>
+                    <td className={styles.team}>
+                      <span>{teamLabel(clubSlug, match.team_1)}</span>
+                      {show("result_scores") && <strong>{match.score_t1 ?? "—"}</strong>}
+                    </td>
+                    {show("result_scores") && <td className={styles.score}><Link prefetch={false} href={detailHref}>{matchScore(match)}</Link></td>}
+                    <td className={styles.team}>
+                      <span>{teamLabel(clubSlug, match.team_2)}</span>
+                      {show("result_scores") && <strong>{match.score_t2 ?? "—"}</strong>}
+                    </td>
+                    {show("ratings") && show("rating_changes") && <td className={styles.context} data-label="JUPR">{match.rating_scope === "unrated" ? "Not rated" :
+                      <>{ratingLabel(match.player_rating_before_jupr)} → {ratingLabel(match.player_rating_after_jupr)} ({signedRating(match.player_rating_delta_jupr)})</>}</td>}
+                    <td className={styles.context}>{match.league ?? "—"}</td>
+                  </tr>;
+                })}</tbody>
+              </table>
+            </div>
+          )}
           {historyView === "all" && historyTotal > 0 ? <nav data-testid="player-history-pagination" aria-label="Match history pages" style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap", marginTop: "1rem" }}>
             {historyOffset > 0 ? <Link data-testid="player-history-newer" href={pageHref({ clubSlug, playerId, section: "matches", league: selectedLeague, history: "all", page: currentHistoryPage - 1 })} style={pillStyle}>Newer matches</Link> : null}
             <span>Matches {historyOffset + 1}–{historyOffset + matches.length} of {historyTotal}</span>
@@ -423,7 +636,20 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
         </section>
       ) : null}</Display>
 
-      <p style={{ marginTop: "1rem" }}><Link href={`/clubs/${clubSlug}/players`}>Back to active players</Link><span style={{ color: "#64748b" }}> · </span><Link href={`/clubs/${clubSlug}/matches?q=${encodeURIComponent(player.name)}`}>Search this player in match history</Link><span style={{ color: "#64748b" }}> · </span><Link href={`/clubs/${clubSlug}/match-explorer?me=${encodeURIComponent(String(player.id))}`}>Use in Match Explorer</Link></p>
+      {section === "matches" && <div className={styles.actions}>
+        <Link prefetch={false} href={`/clubs/${clubSlug}/matches?q=${encodeURIComponent(name)}`}>Search this player in match history</Link>
+        <Link prefetch={false} href={`/clubs/${clubSlug}/match-explorer?me=${playerKey}`}>Use in Match Explorer</Link>
+      </div>}
+      <PublicControls label="Player updates & privacy" resetKey={path}>
+        <article data-testid="player-public-identity">
+          <strong>{verifiedLabel}</strong>
+          <p>This profile shows the player&apos;s approved public name. Contact information and other private details are not shown.</p>
+          <div className={styles.actions}>
+            {verifiedAction}
+            <Link prefetch={false} href="/profile-privacy">Request an alias or privacy review</Link>
+          </div>
+        </article>
+      </PublicControls>
     </section>
   );
 }

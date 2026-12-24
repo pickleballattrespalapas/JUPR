@@ -57,6 +57,7 @@ function ClubDashboard({ accessToken, session, clubId, clubSlug }: {
           {isAdmin ? <Link href="/admin/interclub">Interclub seasons</Link> : null}
           {can("manage_players") ? <Link href="/admin/players">Find or add a player</Link> : null}
           {isAdmin ? <><Link href="/admin/match-uploader">Enter match results</Link><Link href="/admin/match-log">Review match history</Link></> : null}
+          {isAdmin ? <Link href="/admin/website?tab=events">Manage homepage events</Link> : null}
         </div>
       </section> : null}
     </section>

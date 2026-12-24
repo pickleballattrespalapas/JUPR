@@ -149,6 +149,43 @@ class LeaderboardSettings(StrictModel):
         return self
 
 
+# Local wall-clock values use the website's existing club timezone. Keep the
+# link allowlist narrow. These are public signup links, never staff URLs.
+CLOCK = r"([01][0-9]|2[0-3]):[0-5][0-9]"
+DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+COURTRESERVE = re.compile(
+    r"https://(?:mobile)?app\.courtreserve\.com/Online/Events/(?:Public|Details)/"
+    r"([0-9]+/[a-z0-9]+)/?(?:\?resId=[0-9]+)?", re.I | re.ASCII
+)
+TOURNAMENT = re.compile(r"/clubs/[a-z0-9_-]+/tournament-registration\?tournament_id=[a-zA-Z0-9_-]+")
+
+
+class HomepageEvent(StrictModel):
+    id: str = Field(max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    title: str = Field(min_length=1, max_length=120)
+    start_date: str = Field(pattern=rf"^{DAY}$")
+    start_time: str = Field(default="", pattern=rf"^({CLOCK})?$")
+    hide_after: str = Field(default="", pattern=rf"^({DAY}T{CLOCK})?$")
+    url: str = Field(default="", max_length=500)
+    level: str = Field(default="", max_length=60)
+    price: str = Field(default="", max_length=60)
+    description: str = Field(default="", max_length=240)
+    featured: bool = False
+
+    @model_validator(mode="after")
+    def validate_event(self):
+        date.fromisoformat(self.start_date)
+        if self.hide_after:
+            date.fromisoformat(self.hide_after[:10])
+        if self.url and not (COURTRESERVE.fullmatch(self.url) or TOURNAMENT.fullmatch(self.url)):
+            raise ValueError("Use a public CourtReserve event or PCS tournament registration link.")
+        return self
+
+    def occurrence(self):
+        match = COURTRESERVE.fullmatch(self.url)
+        return (match[1] if match else self.url, self.start_date)
+
+
 class SiteDocument(StrictModel):
     schema_version: Literal[1] = 1
     name: str = Field(min_length=1, max_length=120)
@@ -160,12 +197,23 @@ class SiteDocument(StrictModel):
     visibility: Literal["listed", "unlisted"] = "unlisted"
     display: DisplaySettings = Field(default_factory=DisplaySettings)
     leaderboard: LeaderboardSettings = Field(default_factory=LeaderboardSettings)
+    homepage_events: list[HomepageEvent] = Field(default_factory=list, max_length=40)
     page_visibility: dict[
         Literal["players", "leaderboards", "leagues", "tournaments", "round-robins", "matches", "play",
                 "match-explorer", "weekly-recap", "badge-codex", "interclub", "trophies"],
         Literal["public", "private"],
     ] = Field(default_factory=dict)
     pages: list[SitePage] = Field(default_factory=lambda: [SitePage(slug="home", title="Home")], min_length=1, max_length=20)
+
+    @field_validator("homepage_events")
+    @classmethod
+    def unique_events(cls, events):
+        if len({event.id for event in events}) != len(events):
+            raise ValueError("Homepage event IDs must be unique.")
+        occurrences = [event.occurrence() for event in events if event.url]
+        if len(set(occurrences)) != len(occurrences):
+            raise ValueError("Use each registration link only once per date.")
+        return events
 
     @field_validator("logo_url")
     @classmethod

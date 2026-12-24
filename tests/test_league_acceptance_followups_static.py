@@ -95,7 +95,9 @@ def test_player_summary_selection_is_immediate_and_singles_hides_partner() -> No
 
     assert "Open summary" not in page
     assert "router.push" in selector
-    assert "onChange" in selector
+    assert "<SearchablePlayerSelect" in selector
+    assert "onValueChange=" in selector
+    assert "onValueChange?.(option.value)" in _read("apps/web/components/SearchablePlayerSelect.tsx")
     assert 'data.league?.match_format === "singles"' in page
     assert "Partner:" in page
 

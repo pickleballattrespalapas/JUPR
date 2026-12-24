@@ -19,6 +19,8 @@ import ClubSiteContent from "@/components/ClubSiteContent";
 import { ClubDisplayProvider, Display } from "@/components/ClubDisplay";
 import styles from "@/components/ClubWebsite.module.css";
 import editor from "./website.module.css";
+import HomepageEventsEditor from "./HomepageEventsEditor";
+import { eventsError } from "@/lib/homepageEvents";
 import PageVisibilityEditor from "./PageVisibilityEditor";
 
 export default function WebsitePage() {
@@ -88,6 +90,7 @@ function WebsiteEditor({
           setSite(data);
           setDoc(data.draft);
           setPageIndex(0);
+          if (new URLSearchParams(window.location?.search).get("tab") === "events") setTab("events");
         }
       } catch (e) {
         if (!controller.signal.aborted)
@@ -113,6 +116,12 @@ function WebsiteEditor({
   }, [dirty]);
   async function mutate(action: "save" | "publish" | "unpublish" | "discard") {
     if (!site || !doc || lock.current || blocked) return;
+    const eventError = action === "save" ? eventsError(doc.homepage_events ?? [], site.slug) : null;
+    if (eventError) {
+      setError(eventError);
+      setTab("events");
+      return;
+    }
     if (readBrowserWorkspace()?.clubId !== clubId) {
       setError(
         "Your selected club changed in another tab. Reopen the workspace before saving.",
@@ -193,6 +202,12 @@ function WebsiteEditor({
       setDoc({ ...doc, ...patch });
       setMessage("");
     }
+  }
+  function switchTab(value: string) {
+    if (value === "events" || (tab === "events" && value === "preview")) {
+      setPageIndex(Math.max(0, doc?.pages.findIndex(p => p.slug === "home") ?? 0));
+    }
+    setTab(value);
   }
   function updatePage(patch: Partial<SitePage>) {
     if (doc)
@@ -277,7 +292,7 @@ function WebsiteEditor({
           >
             {busy ? "Please wait…" : "Save draft"}
           </button>
-          <button className={styles.button} onClick={() => setTab("preview")}>
+          <button className={styles.button} onClick={() => switchTab("preview")}>
             Preview draft
           </button>
           <button
@@ -320,6 +335,7 @@ function WebsiteEditor({
       <nav className={editor.tabs} aria-label="Website editor">
         {[
           ["identity", "Club introduction"],
+          ["events", "Upcoming events"],
           ["pages", "Pages & layout"],
           ["visibility", "Page visibility"],
           ["display", "Stats & information"],
@@ -330,13 +346,14 @@ function WebsiteEditor({
             className={tab === value ? styles.primary : styles.button}
             key={value}
             aria-pressed={tab === value}
-            onClick={() => setTab(value)}
+            onClick={() => switchTab(value)}
           >
             {label}
           </button>
         ))}
       </nav>
       <fieldset className={editor.fields} disabled={busy || blocked}>
+        {tab === "events" && <HomepageEventsEditor doc={doc} slug={site.slug} onChange={change} />}
         {tab === "identity" && (
           <div className={`${styles.card} ${styles.form}`}>
             <h2>Introduce your club</h2>

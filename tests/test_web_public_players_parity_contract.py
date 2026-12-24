@@ -35,9 +35,10 @@ def test_profile_renders_every_parity_projection_and_format_label():
         "player-overview",
         "player-league-positions",
         "player-trophies",
-        "player-badges",
-        "player-trophy",
-        "player-badge",
+        "player-singles",
+        "player-recent-games",
+        "player-league-matches",
+        "player-standing",
         "player-best-partner",
         "player-rival",
         "player-social",
@@ -54,7 +55,9 @@ def test_profile_renders_every_parity_projection_and_format_label():
     assert 'data-rating-point={item.format}' in source
     assert "Each format has its own line" in source
     assert "publicSocialEventTypeLabel(event.event_type)" in source
-    assert "publicBadgeRarityLabel(badge.rarity)" in source
+    assert "player-trophy" in Path("apps/web/components/MedalCard.tsx").read_text(encoding="utf-8")
+    assert "player-badge" not in source
+    assert "publicBadgeRarityLabel" not in source
     assert "coordinates.filter(({ point }) => point.match_format === definition.format)" in source
     assert "Leaderboard snapshot" not in source
     assert "Badge codex" not in source

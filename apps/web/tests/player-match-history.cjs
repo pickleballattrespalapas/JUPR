@@ -14,12 +14,27 @@ function compile(file, imports) {
   return module.exports;
 }
 
-let requested, history, matches;
+let requested, history, matches, shared;
+let settings = {}, memberships = [{ league_name: "Summer League" }];
+const leagueReads = [];
+let leagueResult = {
+  league: { min_games: 6 },
+  player_summary: { player_id: "159", rating_jupr: 3.812, rating_delta_jupr: 0.124, games: 5, wins: 3, losses: 2 },
+  award_progress: { rain_game_credits: { 159: 1 }, races: [{ eligible_count: 7, entries: [
+    { player_id: 159, category_label: "Most wins", category_key: "most_wins", rank: 2, is_co_winner: true },
+    { player_id: 200, category_label: "Different award", rank: 1 },
+  ] }] },
+};
+const actions = compile("app/clubs/[clubSlug]/players/[playerId]/PlayerCardActions.tsx", { "./profile.module.css": {} });
 let awards = { trophies: [], badge_award_count: 0 };
 const clubLink = { __esModule: true, default: ({ prefetch, ...props }) => React.createElement("a", props) };
 const medalCard = compile("components/MedalCard.tsx", { "./PublicClubLink": clubLink, "./ClubChampionshipHighlights.module.css": {} });
 const leagueNav = compile("components/PublicLeagueNav.tsx", { "@/components/PublicClubLink": clubLink, "./PublicLeagueNav.module.css": {} });
 const page = compile("app/clubs/[clubSlug]/players/[playerId]/page.tsx", {
+  "./PlayerCardActions": { __esModule: true, default: props => { shared = props.card; return React.createElement(actions.default, props); } },
+  "./profile.module.css": {},
+  "@/lib/clubSiteServer": { getPublicSiteShell: async () => ({ document: settings }) },
+  "@/lib/clubSite": compile("lib/clubSite.ts", {}),
   "@/components/ClubDisplay": { Display: ({ children }) => children },
   "@/components/PublicClubLink": clubLink,
   "@/components/MedalCard": medalCard,
@@ -27,13 +42,16 @@ const page = compile("app/clubs/[clubSlug]/players/[playerId]/page.tsx", {
   "@/components/ClubChampionshipHighlights.module.css": {},
   "@/lib/badgeApi": { publicBadgeRarityLabel: value => value },
   "@/lib/publicMatchLabels": { publicSocialEventTypeLabel: value => value },
-  "@/lib/api": { getClubPlayerProfile: async (club, player, filters) => {
+  "@/lib/api": { getClubLeagueResults: async (...args) => {
+    leagueReads.push(args);
+    return { error: null, data: leagueResult };
+  }, getClubPlayerProfile: async (club, player, filters) => {
     requested = filters;
     return { error: null, data: {
-      player: { id: 159, name: "Returning Player", wins: 24, losses: 17 },
+      player: { id: 159, name: "Confidential Name", rating_jupr: 3.775, is_active: false, wins: 24, losses: 17 },
       identity: { display_name: "Returning Player" },
       verified_updates: { status: "available", can_request: true },
-      league_ratings: [{ league_name: "Summer League" }], rating_summary: { starting_rating_jupr: 3.0, highest_rating_jupr: 4.0, lowest_rating_jupr: 2.9 }, rating_history: [], rating_breakdowns: [], awards, social: {},
+      league_ratings: memberships, rating_summary: { starting_rating_jupr: 3.0, highest_rating_jupr: 4.0, lowest_rating_jupr: 2.9 }, rating_history: [], rating_breakdowns: [], awards, social: {},
       recent_matches: matches.slice(0, 12), match_history: matches, history
     }};
   }}
@@ -144,6 +162,80 @@ function link(html, testId) {
     assert.match(html, /player-section-trophies/);
     if (section === "badges") assert.match(html, /data-testid="player-overview"/, "Old badge links return to profile overview");
   }
+fixture(86, 0, 12);
+  matches[0] = { ...matches[0], team_1: [], team_2: [{ id: 159 }], player_result: "loss" };
+  matches[1].player_result = "win";
+  history.leagues.push("OVERALL", "Tournament · Cup", "Popup");
+  html = await render({ section: "overview", page: "3", league: "Fall 2025" });
+  assert.deepEqual(requested, { recent: 5, history: 12, offset: 0, league: null, trophyDetails: false });
+  assert.deepEqual(leagueReads, []);
+  assert.match(html, /Share player card/);
+  assert.match(html, /Save as image/);
+  assert.match(html, /7 major honors/);
+  assert.match(html, /aria-label="Loss, 8–11/);
+  assert.match(html, /aria-label="Win, 11–8/);
+  assert.match(html, /aria-label="Result unavailable/);
+  assert.equal((html.match(/href="\/clubs\/tres-palapas\/matches\/\d+"/g) || []).length, 5);
+  assert.equal(link(html, "player-all-matches").search, "?section=matches&history=all");
+  assert.equal(link(html, "player-standing").hash, "#leaderboard-player-159");
+  assert.equal(link(html, "player-standing").searchParams.get("status"), "all");
+  assert.doesNotMatch(html, /Confidential Name/);
+
+  html = await render({ section: "positions", league: "Summer 2026" });
+  assert.deepEqual(leagueReads, [["tres-palapas", "Summer 2026", null, 159]]);
+  assert.equal(requested.league, null);
+  assert.doesNotMatch(html, /Tournament · Cup|OVERALL|Popup/);
+  assert.match(html, /Qualified/);
+  assert.match(html, /1 rain credit/);
+  assert.match(html, /#2 \(tie\)/);
+  assert.match(html, /of 7 eligible/);
+  assert.match(html, /League rating/);
+  assert.match(html, /3\.812/);
+  assert.doesNotMatch(html, /League gain|Different award/);
+  assert.equal(link(html, "player-league-matches").searchParams.get("league"), "Summer 2026");
+  assert.equal(link(html, "player-league-matches").searchParams.get("history"), "all");
+  assert.match(html, /leagues\/Summer%202026\/standings/);
+
+  leagueResult = { ...leagueResult, league: { min_games: 8 } };
+  html = await render({ section: "positions", league: "Other club" });
+  assert.equal(leagueReads.length, 2);
+  assert.equal(leagueReads[1][1], "Fall 2025");
+  assert.match(html, /2 games needed/);
+  assert.match(html, /League rating/);
+  assert.match(html, /3\.812/);
+  leagueResult = { ...leagueResult, selected_league: "Unexpected league" };
+  html = await render({ section: "positions", league: "Fall 2025" });
+  assert.match(html, /can’t show/);
+  assert.doesNotMatch(html, /3\.812|#2 \(tie\)/);
+  leagueResult = { ...leagueResult, selected_league: null, player_summary: { player_id: "1", rating_jupr: 4.913 } };
+  html = await render({ section: "positions" });
+  assert.match(html, /can’t show/);
+  assert.doesNotMatch(html, /4\.913|#2 \(tie\)/);
+
+  settings = { display: { singles: false, profile_positions: false, profile_trophies: false, result_scores: false, win_percentage: false },
+    page_visibility: { leaderboards: "private" } };
+  html = await render({ section: "positions" });
+  assert.equal(leagueReads.length, 4);
+  assert.doesNotMatch(html, /Singles|player-section-positions|player-standing|Achievements|8–11|Win rate/);
+  assert.deepEqual(shared.singles, []);
+  assert.equal(shared.honors, "");
+  assert.deepEqual(shared.doubles.map(item => item.label), ["Overall rating", "Record"]);
+  assert.equal(shared.name, "Returning Player");
+  await render({ section: "trophies" });
+  assert.equal(requested.trophyDetails, false);
+  settings = { display: { profile_matches: false }, page_visibility: { players: "private" } };
+  html = await render({ section: "matches" });
+  assert.doesNotMatch(html, /Share player card|player-section-matches|Newest first/);
+  settings = {};
+  fixture(0, 0, 0);
+  html = await render({ section: "overview" });
+  assert.match(html, /No games yet/);
+  history.leagues = ["OVERALL", "Popup", "Tournament · Cup"];
+  memberships = [];
+  html = await render({ section: "positions" });
+  assert.match(html, /No league positions yet/);
+  assert.equal(leagueReads.length, 4);
+
   awards = { ...awards, trophies: excluded };
   html = await render({ section: "trophies" });
   assert.match(html, /No top-three tournament or end-of-league awards yet/);

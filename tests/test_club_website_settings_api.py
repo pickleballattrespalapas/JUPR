@@ -277,3 +277,67 @@ def test_duplicate_pages_and_image_accessibility_are_validated():
     with pytest.raises(ValidationError):SiteBlock(id='x',kind='image',url='https://example.test/pic.png')
     assert SiteBlock(id='x',kind='image',url='https://example.test/pic.png',alt='Courts').alt=='Courts'
 
+
+EVENT = {
+    "id": "moneyball", "title": "Moneyball", "start_date": "2026-12-26", "start_time": "18:00",
+    "hide_after": "2026-12-26T17:30", "url": "https://app.courtreserve.com/Online/Events/Public/8043/2308082",
+    "level": "4.0+", "price": "$10", "description": "Check in at the desk.", "featured": True,
+}
+
+
+def test_homepage_events_use_existing_revision_and_publication_boundary(setup):
+    client, state, _ = setup
+    stored = state['tables']['pcs_club_sites'][0]
+    stored['published'].pop('homepage_events')  # pre-upgrade site
+    doc = {"name": "Alpha", "homepage_events": [EVENT, {**EVENT, 'id': 'other', 'start_date': '2027-01-02',
+           'hide_after': ''}, {'id': 'pcs', 'title': 'Team Cup', 'start_date': '2026-12-31',
+           'url': '/clubs/alpha/tournament-registration?tournament_id=id-1'}]}
+    assert client.put('/admin/clubs/alpha/site', json={'revision': 5, 'document': doc}).status_code == 200
+    assert len(state['calls']) == 1
+    procedure, change = state['calls'][0]
+    assert procedure == 'save_club_website_settings' and change['p_revision'] == 5
+    assert change['p_document']['homepage_events'][0] == EVENT
+    assert client.get('/public/clubs/alpha/site').json()['document']['homepage_events'] == []
+    stored['published'] = change['p_document']
+    assert client.get('/public/clubs/alpha/site').json()['document']['homepage_events'][0] == EVENT
+    assert 'homepage_events' not in client.get('/public/clubs/alpha/site/shell').json()['document']
+    assert len(state['calls']) == 1
+
+
+@pytest.mark.parametrize('patch', [
+    {'title': ' '}, {'start_date': '2027-02-29'}, {'start_time': '24:00'},
+    {'hide_after': '2026-12-01T13:60'}, {'hide_after': '2026-02-30T14:00'},
+    {'url': 'javascript:alert(1)'}, {'url': '//app.courtreserve.com/'},
+    {'url': EVENT['url'] + '?resId=12&secret=value'}, {'url': EVENT['url'] + '?resId=x'},
+    {'url': EVENT['url'].replace('app.', 'staff.')}, {'url': EVENT['url'] + '#staff'},
+    {'url': EVENT['url'] + '?token=private'}, {'url': EVENT['url'].replace('.com', '.com.evil.com')},
+    {'url': 'https://app.courtreserve.com/Admin/Events/8043/2308082'}, {'attendees': ['Member']},
+    {'url': '/clubs/alpha/tournament-registration?tournament_id=id-1&token=private'},
+])
+def test_invalid_homepage_events_cannot_be_saved(setup, patch):
+    client, state, _ = setup
+    doc = {"name": "Alpha", "homepage_events": [{**EVENT, **patch}]}
+    assert client.put('/admin/clubs/alpha/site', json={'revision': 5, 'document': doc}).status_code == 422
+    assert state['calls'] == []
+
+
+def test_homepage_events_bounded_and_unique():
+    for rows in [
+        [EVENT, {**EVENT, "url": ""}],
+        [EVENT, {**EVENT, "id": "dup", "url": EVENT["url"].replace("Public", "Details") + "/"}],
+        [{**EVENT, "url": "", "id": str(i)} for i in range(41)],
+    ]:
+        with pytest.raises(ValidationError):
+            SiteDocument(name='Alpha', homepage_events=rows)
+
+
+def test_public_courtreserve_event_codes_and_reservation_queries():
+    link = "https://mobileapp.courtreserve.com/Online/Events/Details/8043/ABC1234"
+    camp = link.replace("mobileapp.", "app.") + "?resId=12345678"
+    for url in [link, camp]:
+        doc = SiteDocument(name="Alpha", homepage_events=[{**EVENT, "url": url}])
+        assert doc.homepage_events[0].url == url
+    with pytest.raises(ValidationError, match="only once per date"):
+        SiteDocument(name="Alpha", homepage_events=[
+            {**EVENT, "url": link}, {**EVENT, "id": "same-occurrence", "url": camp},
+        ])

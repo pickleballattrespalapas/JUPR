@@ -275,6 +275,95 @@ global.fetch = async (url, options = {}) => {
   assert.match(text(tree.toJSON()), /Live: Private · link only/);
   assert.deepEqual(mutations[1].body, { revision: 2 });
   await act(async () => tree.unmount());
+  // Event listings use the same saved site document for admin drafts and public rendering.
+  const { blankEvent, clubMinute, eventsError, expiresAt, upcoming } = load("lib/homepageEvents.ts");
+  const { reviewImport, applyImport } = load("app/admin/website/eventImport.ts");
+  const minute = clubMinute(new Date("2026-12-27T01:00:00Z"), "America/Mazatlan");
+  assert.equal(minute, "2026-12-26T18:00");
+  const eventUrl = "https://app.courtreserve.com/Online/Events/Public/8043/2308082";
+  const event = { ...blankEvent, title: "Moneyball", id: "fixture", url: eventUrl, start_date: "2026-12-26", start_time: "18:00" };
+  assert.equal(expiresAt(event), minute);
+  assert.equal(upcoming([event], minute).length, 0, "Timed listings expire at the start");
+  assert.equal(upcoming([{ ...event, start_time: "" }], minute).length, 1, "Date-only events stay through the local day");
+  assert.equal(upcoming([{ ...event, start_time: "" }], "2026-12-27T00:00").length, 0);
+  assert.equal(upcoming([{ ...event, hide_after: "2026-12-26T18:01" }], minute).length, 1);
+  const list = Array.from({ length: 6 }, (_, i) => ({ ...event, url: "", id: String(i), title: "Session " + i,
+    start_date: "2027-01-0" + (i + 1), featured: i === 5 }));
+  assert.deepEqual(upcoming(list, minute).map(e => e.id), ["5", "0", "1", "2", "3"]);
+  assert.equal(upcoming(list, "2027-01-01T18:00").at(-1).id, "4");
+  const pcs = { ...list[0], id: "cup", title: "Club Cup", url: "/clubs/alpha/tournament-registration?tournament_id=one" };
+  const eventHtml = document => html(Content, { document, slug: "alpha", initialMinute: minute });
+  const visibleHome = eventHtml({ ...initial, homepage_events: [pcs, { ...event, start_time: "19:00" }] });
+  assert.match(visibleHome, /Register on CourtReserve/);
+  assert.match(visibleHome, /Register on PCS/);
+  assert.match(visibleHome, /action="\/clubs\/alpha\/players"/);
+  assert.doesNotMatch(eventHtml({ ...doc, homepage_events: [pcs] }), /Club Cup|Register on PCS|Find a player/);
+  assert.doesNotMatch(eventHtml({ ...initial, homepage_events: list }), /Session 4/);
+  assert.match(eventsError([pcs], "wrong-club"), /registration link/);
+  assert.match(eventsError([{ ...event, start_date: "2027-02-29" }], "alpha"), /valid date/);
+  assert.match(eventsError([event, { ...event, id: "2" }], "alpha"), /repeats/);
+  const line = "2099-12-26 | 18:00 | Moneyball | " + eventUrl + " | 4.0+ | $10 | Check in early";
+  const mobile = "https://mobileapp.courtreserve.com/Online/Events/Details/8043/ABC1234";
+  const reservation = mobile.replace("mobileapp.", "app.") + "?resId=12345678";
+  const onMobile = reviewImport(line.replace(eventUrl, mobile), [], "alpha");
+  assert.deepEqual(onMobile.errors, []);
+  const withReservation = reviewImport(line.replace(eventUrl, reservation), applyImport(onMobile, []), "alpha");
+  assert.deepEqual(withReservation.errors, []);
+  assert.equal(withReservation.rows[0].action, "Update");
+  assert.equal(withReservation.rows[0].event.url, reservation);
+  for (const bad of [reservation + "&token=secret", reservation + "x", mobile + "#staff", mobile.replace("mobileapp.", "staff.")]) {
+    assert.ok(reviewImport(line.replace(eventUrl, bad), [], "alpha").errors.length);
+  }
+  const reviewed = reviewImport(line, [], "alpha");
+  assert.deepEqual(reviewed.errors, []);
+  const imported = applyImport(reviewed, []);
+  assert.equal(imported[0].level, "4.0+");
+  assert.equal(reviewImport(line, imported, "alpha").rows[0].action, "Unchanged");
+  const existing = [{ ...imported[0], featured: true, hide_after: "2099-12-26T17:00" }];
+  const edit = reviewImport("2099-12-26 | 19:00 | New time | " + eventUrl.replace("/Public/", "/Details/"), existing, "alpha");
+  assert.equal(edit.rows[0].action, "Update");
+  const [updated] = applyImport(edit, existing);
+  assert.deepEqual(updated, { ...existing[0], start_time: "19:00", title: "New time", url: eventUrl.replace("/Public/", "/Details/") });
+  assert.equal(reviewImport(line.replace("12-26", "12-27"), existing, "alpha").rows[0].action, "Add");
+  for (const bad of [line, line.replace("18:00", "25:00"), line + " | extra", line.replace(".com", ".com.evil"), line.replace(eventUrl, "https://app.courtreserve.com/staff/8043")]) {
+    const invalid = reviewImport(line + "\n" + bad, [], "alpha");
+    assert.ok(invalid.errors.length);
+    assert.deepEqual(applyImport(invalid, []), [], "One bad row blocks the whole batch");
+  }
+  let pcsReads = 0;
+  const originalFetch = global.fetch;
+  global.fetch = async (url, options) => {
+    if (url !== "https://api.test/clubs/alpha/tournaments?view=current") return originalFetch(url, options);
+    pcsReads++;
+    assert.equal(options.headers, undefined);
+    return { ok: true, json: async () => ({ club: { slug: "alpha" }, tournaments: [
+      { id: "one", name: "Club Cup", start_date: "2099-12-31", status: "ACTIVE", settings: { registration_status: "open" } },
+      { id: "two", name: "Closed", start_date: "2099-12-31", status: "ACTIVE", settings: { registration_status: "closed" } },
+    ] }) };
+  };
+  window.location.search = "?tab=events";
+  await act(async () => { tree = create(h(Website)); });
+  await act(async () => button("Paste from ChatGPT").props.onClick());
+  await act(async () => field("CourtReserve events").props.onChange({ target: { value: line } }));
+  assert.equal(pcsReads, 0);
+  await act(async () => button("Apply to draft (1)").props.onClick());
+  assert.equal(mutations.length, 2);
+  await act(async () => button("Add from PCS").props.onClick());
+  assert.equal(pcsReads, 1);
+  assert.doesNotMatch(text(tree.toJSON()), /Closed/);
+  await act(async () => button("Use tournament").props.onClick());
+  await act(async () => button("Save draft").props.onClick());
+  assert.equal(site.draft.homepage_events.length, 2);
+  assert.equal(site.published.homepage_events, undefined);
+  await act(async () => button("Preview draft").props.onClick());
+  assert.match(text(tree.toJSON()), /Register on CourtReserve/);
+  assert.match(text(tree.toJSON()), /Register on PCS/);
+  await act(async () => button("Publish website").props.onClick());
+  assert.equal(site.published.homepage_events.length, 2);
+  assert.equal(pcsReads, 1, "No reads during preview, save or publish");
+  await act(async () => tree.unmount());
+  console.log("Homepage events: local expiry, visibility, imports, deduplication, admin draft and publishing passed.");
+  window.location.search = "";
   site.published = null;
   await act(async () => { tree = create(h(Website)); });
   await act(async () => button("Page visibility").props.onClick());

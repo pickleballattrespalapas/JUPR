@@ -12,13 +12,15 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | 
   browse?: boolean;
   loading?: boolean;
   error?: string;
+  unstyled?: boolean;
+  emptyMessage?: string;
   onDismiss?: () => void;
   validationMessage?: string;
 };
 
 /** Suggestions remain local to the caller's eligible roster or scoped API results. */
 export default function PlayerSearchInput({ value, onTextChange, onPick, options, browse = false, loading = false, error,
-  onDismiss, validationMessage = "", onFocus, style, id, disabled, ...props }: Props) {
+  onDismiss, unstyled = false, emptyMessage = "No matching players.", validationMessage = "", onFocus, style, id, disabled, ...props }: Props) {
   const generatedId = useId();
   const inputId = id || `player-search-${generatedId}`;
   const listId = `${inputId}-suggestions`;
@@ -47,7 +49,7 @@ export default function PlayerSearchInput({ value, onTextChange, onPick, options
       role="combobox" aria-autocomplete="list" aria-expanded={expanded} aria-controls={expanded ? listId : undefined}
       aria-activedescendant={expanded && active >= 0 && choices[active] ? `${listId}-${active}` : undefined}
       placeholder={props.placeholder || "Type a first or last name"}
-      style={{ width: "100%", boxSizing: "border-box", padding: ".65rem", border: "1px solid #cbd5e1", borderRadius: 8, background: "white", color: "#0f172a", font: "inherit", ...style }}
+      style={unstyled ? style : { width: "100%", boxSizing: "border-box", padding: ".65rem", border: "1px solid #cbd5e1", borderRadius: 8, background: "white", color: "#0f172a", font: "inherit", ...style }}
       onFocus={event => { setOpen(true); setBrowsing(browse); setActive(-1); event.currentTarget?.select?.(); onFocus?.(event); }}
       onChange={event => { setOpen(true); setBrowsing(false); setActive(-1); onTextChange(event.target.value); }}
       onKeyDown={event => {
@@ -78,7 +80,7 @@ export default function PlayerSearchInput({ value, onTextChange, onPick, options
         </button>)}
       </span>
       <span role="status" style={{ display: "block", padding: ".5rem .7rem", color: "#64748b", fontSize: ".85rem" }}>
-        {error || (loading ? "Finding players…" : !ready ? "Type at least 2 characters of a first or last name." : !choices.length ? "No matching players." : matches.length > choices.length ? "Keep typing to narrow these matches." : `${choices.length} matching ${choices.length === 1 ? "player" : "players"}`)}
+        {error || (loading ? "Finding players…" : !ready ? "Type at least 2 characters of a first or last name." : !choices.length ? emptyMessage : matches.length > choices.length ? "Keep typing to narrow these matches." : `${choices.length} matching ${choices.length === 1 ? "player" : "players"}`)}
       </span>
     </span> : null}
   </span>;
