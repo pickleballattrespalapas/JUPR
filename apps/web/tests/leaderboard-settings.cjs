@@ -184,8 +184,49 @@ global.fetch = async (url, options = {}) => {
   data.filters.search = "";
   data.leaderboard = [row];
   data.snapshot = row;
-  delete data.podium;
   delete data.movement;
+  const coLeaders = [{ ...selected, win_pct: 75, stat_place: 1 }, { ...row, win_pct: 75, stat_place: 1 },
+    { ...row, player_id: 3, player_name: "Zoe", win_pct: 50, rank: 11, stat_place: 3 }];
+  data.podium = coLeaders;
+  data.snapshot = coLeaders[0];
+  data.filters.sort = "win_pct";
+  markup = await render({ sort: "win_pct", player: "2", season: seasonId });
+  const podiumPart = html => html.match(/<section[^>]*data-testid="leaderboard-podium"[\s\S]*?<\/section>/)?.[0] || "";
+  let featured = podiumPart(markup);
+  assert.match(featured, /Best win percentage/);
+  assert.match(featured, /Tied #1[\s\S]*Lina[\s\S]*Stu[\s\S]*75\.0%/);
+  assert.match(featured, /#3[\s\S]*Zoe[\s\S]*50\.0%/);
+  assert.doesNotMatch(featured, /#2|4\.200|Down 2 places/);
+  assert.match(markup, /Win % place<\/dt><dd>#1/);
+  assert.match(markup, /Rank<\/dt><dd>#52/);
+  assert.match(markup, /sort=win_pct[^"]*page=2#standing-2/);
+  assert.match(markup, /aria-sort="descending">Win %/);
+  for (const [key, field, value] of [
+    ["matches", "match_counts", "12 games"], ["wins", "records", "8 wins"], ["gain", "rating_changes", "+0.050"],
+    ["rating", "ratings", "4.200"], ["win_pct", "win_percentage", "75.0%"],
+  ]) {
+    data.filters.sort = key;
+    featured = podiumPart(await render({ sort: key }));
+    assert.ok(featured.includes(value), key);
+    assert.ok(featured.includes(`data-stat="${key}"`));
+    assert.equal(podiumPart(await render({ sort: key }, { [field]: false })), "", `${field} hides its podium`);
+  }
+  data.podium = Array.from({ length: 6 }, (_, i) => ({ ...row, player_id: i + 1, player_name: `Player ${i + 1}`, stat_place: 1 }));
+  data.podium_count = 7;
+  data.podium_ties = [{ player_id: 7, player_name: "Seventh" }];
+  featured = podiumPart(await render({ sort: "win_pct" }));
+  assert.match(featured, /View 7 tied players/);
+  assert.match(featured, /<details[\s\S]*Player 1[\s\S]*Seventh[\s\S]*<\/details>/);
+  delete data.podium_count;
+  delete data.podium_ties;
+  data.filters.sort = "name";
+  assert.equal(podiumPart(await render({ sort: "name" })), "");
+  data.filters.sort = "matches";
+  data.podium = [row];
+  assert.equal(podiumPart(await render({ sort: "matches" })), "", "An old cached rating podium cannot fill in for Games");
+  data.filters.sort = "rank";
+  data.snapshot = row;
+  delete data.podium;
 
   const savedCards = [...data.leaderboard_settings.cards];
   data.leaderboard_settings.cards = ["most_improved", "most_wins", "average_margin", "biggest_upset"];

@@ -81,13 +81,39 @@
 .status a:hover, .status [aria-current="page"] { background: #dbeafe; }
 .board .note, .pagination { color: var(--dim); font-size: .9rem; }
 .board p.note { margin-bottom: .75rem; }
+.sort, .podiumTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: .92rem;
+}
+.sort {
+  gap: .22rem;
+  border-block: 1px solid #e2e8f0;
+  padding: .38rem 0;
+  margin: .85rem 0 1rem;
+}
+.sort strong { margin-right: .55rem; }
+.sort a {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 40px;
+  color: var(--dim);
+  text-decoration: none;
+  border-radius: 8px;
+  padding-inline: .88rem;
+}
+.sort a:hover, .sort [aria-current="page"] { background: #dbeafe; }
+.podiumTitle { gap: .2rem .85rem; margin-bottom: .5rem; }
+.podiumTitle span { color: var(--dim); font-size: .84rem; }
 .podium {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: .8rem;
-  margin: 1rem 0 1.4rem;
+  margin: 0 0 1.4rem;
 }
-.podium:has(article:nth-child(4)):not(:has(article:nth-child(5))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .podium article, .snapshot, .tableBox, .empty {
   background: white;
   border: 1px solid var(--line);
@@ -108,10 +134,24 @@
 .podium [data-place="3"] { --medal: #bd7348; --tint: #ffedd5; }
 .place { gap: .4rem; font-size: .95rem; }
 .place strong { padding: .18rem .65rem; border-radius: 999px; background: var(--tint); }
-.podium article > strong { font-size: 1.05rem; line-height: 1.3; margin-bottom: auto; max-width: 100%; }
+.names {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .35rem 1rem;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  margin-bottom: auto;
+  max-width: 100%;
+}
+.names > * { min-width: 0; }
+.names > a { font-size: .85rem; }
+.ties { max-width: 100%; }
+.ties summary { color: var(--link); cursor: pointer; font-weight: 600; padding-block: .4rem; }
+.ties .names { margin: .6rem 0; }
 .podium b { font-size: 1.45rem; }
 .podium small { color: var(--dim); font-size: .88rem; }
-.podium p { grid-column: 1/-1; font-size: .88rem; }
+.statPlace { display: block; font-size: .82rem; margin-top: .22rem; color: var(--dim); }
 .up { color: #166534; }
 .down { color: #b91c1c; }
 .flat { color: var(--dim); }
@@ -135,9 +175,7 @@
 .recent .trend { width: 6rem; }
 .trend { display: block; width: 3.75rem; height: auto; margin-top: .15rem; }
 .order { display: flex; align-items: flex-start; gap: .8rem; margin-bottom: .7rem; }
-.order > [data-public-controls] { flex: 0 0 auto; max-width: 100%; margin: 0; }
-.order > [data-public-controls]:has(details[open]) { flex: 1 1 auto; }
-.order summary { font-size: .9rem; }
+.table th[aria-sort] { color: var(--link); }
 .legend { font-size: .84rem; display: grid; color: var(--dim); gap: .15rem; align-self: center; }
 .legend:empty { display: none; }
 .tableBox { overflow: hidden; }
@@ -187,9 +225,12 @@
   .tools { gap: .4rem; }
   .status { gap: .22rem; }
   .status a { padding: .46rem .65rem; font-size: .85rem; }
-  .podium { gap: .38rem; margin-top: .7rem; }
+  .sort { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: .88rem; }
+  .sort strong { margin: 0; text-align: center; }
+  .sort a { padding-inline: 0; }
+  .podium { gap: .38rem; margin-top: .6rem; }
   .podium article { padding: .65rem .2rem; gap: .36rem; border-radius: 9px; }
-  .podium article > strong { font-size: clamp(.81rem, 3.5vw, .93rem); }
+  .names { font-size: clamp(.81rem, 3.5vw, .93rem); gap: .35rem .75rem; }
   .podium b { font-size: 1.13rem; }
   .podium small { font-size: .78rem; }
   .place { font-size: .8rem; gap: .23rem; }

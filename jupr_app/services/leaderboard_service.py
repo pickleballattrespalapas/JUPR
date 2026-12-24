@@ -769,21 +769,54 @@ def _rank_changes(
     return basis
 
 
+_SORT_METRICS = {
+    "matches": "matches_played",
+    "win_pct": "win_pct",
+    "gain": "rating_gain_jupr",
+    "rating": "rating_jupr",
+    "wins": "wins",
+}
+
+
 def _sort_rows(rows: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
-    clean_sort = str(sort or "rank").strip().lower()
-    if clean_sort == "name":
-        key = lambda row: (str(row.get("player_name") or "").casefold(), int(row.get("rank") or 0))
-    elif clean_sort == "matches":
-        key = lambda row: (-int(row.get("matches_played") or 0), int(row.get("rank") or 0))
-    elif clean_sort == "win_pct":
-        key = lambda row: (-(float(row["win_pct"]) if row.get("win_pct") is not None else -1.0), int(row.get("rank") or 0))
-    elif clean_sort == "gain":
-        key = lambda row: (-(float(row["rating_gain_jupr"]) if row.get("rating_gain_jupr") is not None else float("-inf")), int(row.get("rank") or 0))
-    elif clean_sort == "rating":
-        key = lambda row: (-(float(row["rating_jupr"]) if row.get("rating_jupr") is not None else float("-inf")), int(row.get("rank") or 0))
-    else:
-        key = lambda row: int(row.get("rank") or 0)
-    return sorted(rows, key=key)
+    if sort == "name":
+        return sorted(rows, key=lambda row: (row["player_name"].casefold(), row["rank"]))
+    metric = _SORT_METRICS.get(sort)
+    if metric is None:
+        return sorted(rows, key=lambda row: row["rank"])
+    # Keep the standings rank as a stable secondary order, never a tiebreaker
+    # for placements. Missing results must sort below even negative gains.
+    return sorted(rows, key=lambda row: (
+        -row[metric] if row.get(metric) is not None else float("inf"), row["rank"],
+    ))
+
+
+def _stat_podium(ordered: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+    """Place the whole selected group before pagination, independent of award races."""
+    if sort == "name":
+        return []
+    if sort == "rank":
+        return [row for row in ordered if row.get("rank") and row["rank"] <= 3]
+
+    metric = _SORT_METRICS[sort]
+    leaders = []
+    position = place = 0
+    previous = None
+    for row in ordered:
+        value = row.get(metric)
+        if value is None or (sort != "rating" and not row["matches_played"]):
+            continue
+        # Ignore floating point subtraction noise when two gains are equal.
+        if sort == "gain":
+            value = round(value, 10)
+        position += 1
+        if value != previous:
+            place = position
+            previous = value
+        row["stat_place"] = place
+        if place <= 3:
+            leaders.append(row)
+    return leaders
 
 
 def _highlight_rows(rows: list[dict[str, Any]], *, min_games: int, league_name: str, full: bool = False) -> dict[str, list[dict[str, Any]]]:
@@ -844,7 +877,7 @@ def build_public_leaderboard(
     if clean_status not in {"active", "inactive", "all"}:
         clean_status = "active"
     clean_sort = str(sort or "rank").strip().lower()
-    if clean_sort not in {"rank", "rating", "matches", "win_pct", "gain", "name"}:
+    if clean_sort not in {"rank", "name"} and clean_sort not in _SORT_METRICS:
         clean_sort = "rank"
     clean_search = str(search or "").strip()
     clean_league_view = normalize_public_league_view(league_view)
@@ -1026,20 +1059,20 @@ def build_public_leaderboard(
                              "pagination": pagination},
         }
 
-    filtered = ranked
+    ordered = _sort_rows(ranked, clean_sort)
+    displayed = ordered
     if clean_search:
         needle = clean_search.casefold()
-        filtered = [row for row in ranked if matches_player_search(row.get("player_name"), needle)]
+        displayed = [row for row in ordered if matches_player_search(row.get("player_name"), needle)]
 
     snapshot = None
     if player_id is not None and str(player_id).strip():
         snapshot = next((row for row in ranked if str(row.get("player_id")) == str(player_id)), None)
         if snapshot is None:
             snapshot = next((row for row in all_ranked if str(row.get("player_id")) == str(player_id)), None)
-    elif clean_search and len(filtered) == 1:
-        snapshot = filtered[0]
+    elif clean_search and len(displayed) == 1:
+        snapshot = displayed[0]
 
-    displayed = _sort_rows(filtered, clean_sort)
     total = len(displayed)
     page_rows = displayed[safe_offset : safe_offset + safe_limit]
     active_count = sum(1 for row in base_rows if row.get("is_active") is True)
@@ -1061,7 +1094,7 @@ def build_public_leaderboard(
             min_games=min_games, options=card_options.get("best_partnership") or {},
         )
     else:
-        highlights = _highlight_rows(filtered, min_games=min_games, league_name=selected)
+        highlights = _highlight_rows(displayed, min_games=min_games, league_name=selected)
         if selected_meta.get("rating_mode") == OVERALL_STATS:
             highlights.pop("highest_rating", None)
 
@@ -1071,14 +1104,14 @@ def build_public_leaderboard(
         ranked, matches, zone=period["timezone"], order=order, lifetime_games=lifetime_games,
         opening=period["id"] is None and all(row.get("has_start") for row in status_rows),
     )
-    # A tie can span multiple places. Keep the payload bounded and expose
-    # the full number of leaders when more than three share podium places.
-    podium = [] if clean_search else [row for row in ranked if row.get("rank") and row["rank"] <= 3]
+    # Search hides the podium but never renumbers a player's stat placement.
+    leaders = _stat_podium(ordered, clean_sort)
+    podium = [] if clean_search else leaders
     suggestions = [{"player_id": row["player_id"], "player_name": row["player_name"], "rank": row["rank"]}
                    for row in ranked[:MAX_PLAYER_SUGGESTIONS]]
     if snapshot is not None:
         # Physical position, not competition rank, finds the correct page in a tie.
-        board = ranked if any(row is snapshot for row in ranked) else all_ranked
+        board = ordered if any(row is snapshot for row in ranked) else all_ranked
         position = next((i for i, row in enumerate(board, 1) if row is snapshot), None)
         snapshot = {**snapshot, "board_position": position}
     for row in [*page_rows, *([snapshot] if snapshot else [])]:
@@ -1125,6 +1158,10 @@ def build_public_leaderboard(
         "first_active_league": first_active_league,
         "podium": podium[:MAX_PODIUM_PLAYERS],
         "podium_count": len(podium),
+        # Beyond six full entries only the last podium place can be tied.
+        # Expand it without extra requests or duplicating entire player records.
+        "podium_ties": [{"player_id": row["player_id"], "player_name": row["player_name"]}
+                        for row in podium[MAX_PODIUM_PLAYERS:MAX_PLAYER_SUGGESTIONS]],
         "player_options": suggestions,
         "movement": movement,
         "leaderboard": page_rows,
