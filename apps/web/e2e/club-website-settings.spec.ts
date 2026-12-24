@@ -83,7 +83,7 @@ test("club website tabs save and publish without changing leaderboard choices", 
   const state = await installSettingsApi(page);
   await page.goto("/admin/website", { waitUntil: "domcontentloaded" });
   const editor = page.getByRole("navigation", { name: "Website editor" });
-  for (const name of ["Club introduction", "Pages & layout", "Page visibility", "Stats & information", "Overall leaderboard", "Preview & publish"]) {
+  for (const name of ["Club introduction", "Upcoming events", "Pages & layout", "Page visibility", "Stats & information", "Overall leaderboard", "Preview & publish"]) {
     await expect(editor.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await page.getByLabel("Public club name", { exact: true }).fill("Tres Palapas Baja Pickleball");
@@ -95,7 +95,10 @@ test("club website tabs save and publish without changing leaderboard choices", 
   await expect(page.getByRole("status")).toContainText("Draft saved");
   expect(state.website.published.name).toBe("Tres Palapas");
   await page.getByRole("button", { name: "Preview draft", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Tres Palapas Baja Pickleball", exact: true })).toBeVisible();
+  const clubLink = page.locator("header").getByRole("link", { name: "Tres Palapas Baja Pickleball", exact: true });
+  await expect(clubLink).toBeVisible();
+  await expect(clubLink).toHaveAttribute("href", "/clubs/tres-palapas");
+  await expect(page.getByRole("heading", { name: "Upcoming events", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Publish website", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Website published");
   expect(state.website.published.name).toBe("Tres Palapas Baja Pickleball");
