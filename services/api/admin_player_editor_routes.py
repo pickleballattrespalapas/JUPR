@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from pydantic import BaseModel, Field
 
 from jupr_app.domain.admin.roles import PERMISSION_MANAGE_PLAYERS, has_permission, resolve_admin_role
@@ -36,6 +37,7 @@ from jupr_app.services.admin_guarded_write_service import (
     GuardedWriteRecoveryRequired,
     get_guarded_operation,
 )
+from jupr_app.services.courtreserve_levels import build_level_review
 from services.api.auth import authenticate_bearer, auth_header
 
 
@@ -232,6 +234,25 @@ def install_admin_player_editor_routes(app, *, get_supabase_client) -> None:
         supabase = get_supabase_client(); actor_email, actor_role = _resolve_player_editor_role_or_403(supabase=supabase, club_id=str(club_id), authorization=authorization, source=payload.source)
         try: return update_admin_player_social_identity(supabase, club_id=str(club_id), club_person_id=str(club_person_id), linked_player_id=payload.linked_player_id, display_name=payload.display_name, confirmation_text=payload.confirmation_text, actor_email=actor_email, actor_role=actor_role, source=payload.source)
         except Exception as exc: _handle_common(exc)
+
+    @app.get("/admin/clubs/{club_id}/players/editor/courtreserve-levels")
+    def get_courtreserve_levels(
+        club_id: str, response: Response, start: date | None = None,
+        authorization: str | None = auth_header(),
+    ) -> dict[str, Any]:
+        if not is_admin_player_editor_enabled() or club_id != "tres_palapas":
+            raise HTTPException(status_code=403, detail="CourtReserve levels are unavailable for this club.")
+        db = get_supabase_client()
+        _resolve_player_editor_role_or_403(
+            supabase=db, club_id=club_id, authorization=authorization, source="courtreserve_level_review",
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            return build_level_review(db, club_id=club_id, start=start)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Choose a valid start date through today.") from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @app.get("/admin/clubs/{club_id}/players/editor/players")
     def get_admin_player_editor_players(club_id: str, authorization: str | None = auth_header()) -> dict[str, Any]:
