@@ -44,6 +44,8 @@ OVERALL_SCOPE = "OVERALL"
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 MAX_BADGES_PER_PLAYER = 3
+MAX_PODIUM_PLAYERS = 6
+MAX_PLAYER_SUGGESTIONS = 500
 
 PUBLIC_LEADERBOARD_FIELDS = {
     "rank",
@@ -284,6 +286,9 @@ def _overall_statistics(
                                            partnership_minimum=partnership_minimum)
         metric_key = (*key, "metrics", prefix, _fingerprint(names), partnership_minimum)
         metrics = _overall_calculation_cache.get(metric_key, calculate_metrics) if cacheable else calculate_metrics()
+    elif period["id"] is not None:
+        metrics = {str(row["player_id"]): {"rating_trend_jupr": row.get("rating_trend_jupr", [])}
+                   for row in rows}
     return matches, rows, metrics
 
 
@@ -325,7 +330,14 @@ def _period_rows(
             finish = _safe_float(row.get("rating")) if ongoing else _safe_float(last.get(f"{slot}_r_end"))
             if finish is not None:
                 gain = (_jupr(finish) or 0.0) - (_jupr(baseline) or 0.0)
+        recent = []
+        for game, slot in reversed(selected[-5:]):
+            value = _jupr(game.get(f"{slot}_r_end"))
+            if value is None or value <= 0:
+                break
+            recent.append(round(value, 5))
         output.append({**row, "wins": wins, "losses": losses, "matches_played": len(selected),
+                       "rating_trend_jupr": recent[::-1],
                        "starting_rating": baseline, "rating_gain_jupr": gain})
     return output
 
@@ -438,7 +450,7 @@ def _scope_options(
     *,
     club_id: str,
     league_view: str,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], str | None]:
     meta_rows = _query_rows(
         supabase,
         "leagues_metadata",
@@ -446,10 +458,14 @@ def _scope_options(
         club_id=club_id,
     )
     metadata: dict[str, dict[str, Any]] = {}
+    active_names = []
     for row in meta_rows:
-        if public_league_view(row) != league_view:
-            continue
+        view = public_league_view(row)
         name = str(row.get("league_name") or "").strip()
+        if view == ACTIVE_LEAGUE_VIEW and name:
+            active_names.append(name)
+        if view != league_view:
+            continue
         metadata[name] = {
             "name": name,
             "label": name,
@@ -460,11 +476,8 @@ def _scope_options(
 
     league_scopes = [metadata[name] for name in sorted(metadata, key=str.casefold)]
     if league_view == ACTIVE_LEAGUE_VIEW:
-        return [
-            {"name": OVERALL_SCOPE, "label": "Overall", "min_games": 0},
-            *league_scopes,
-        ]
-    return league_scopes
+        league_scopes.insert(0, {"name": OVERALL_SCOPE, "label": "Overall", "min_games": 0})
+    return league_scopes, min(active_names, key=str.casefold, default=None)
 
 
 def _badge_map(supabase: Any, *, club_id: str, player_ids: tuple[str, ...]) -> dict[str, list[dict[str, Any]]]:
@@ -555,6 +568,7 @@ def _overall_rows(players: list[dict[str, Any]], *, club_id: str) -> list[dict[s
                 "player_id": player_id,
                 "player_name": str(row.get("name") or f"Player {player_id}"),
                 "rating": _safe_float(row.get("rating")),
+                "has_start": (_safe_float(row.get("starting_rating")) or 0) > 0,
                 "starting_rating": _safe_float(row.get("starting_rating"), _safe_float(row.get("rating"))),
                 "wins": wins,
                 "losses": losses,
@@ -595,6 +609,7 @@ def _league_rows(
                 "player_id": player_id,
                 "player_name": str(player.get("name") or row.get("player_name") or f"Player {player_id}"),
                 "rating": _safe_float(row.get("rating")),
+                "has_start": (_safe_float(row.get("starting_rating")) or 0) > 0,
                 "starting_rating": _safe_float(row.get("starting_rating"), _safe_float(row.get("rating"))),
                 "wins": wins,
                 "losses": losses,
@@ -668,6 +683,90 @@ def _decorate_rows(
         output.append(clean)
         previous_rating = rating
     return output
+
+
+def _rank_changes(
+    ranked: list[dict[str, Any]], matches: list[dict[str, Any]], *, zone: str,
+    order: str | None, lifetime_games: dict[str, int], opening: bool,
+) -> dict[str, str] | None:
+    """Compare the same status group before filtering by name or paginating.
+
+    Only touch the newest local day of results already loaded for this board.
+    Membership and activity are today's. A debut is not a climb from last place.
+    Rating-only boards without history compare the same field in starting order.
+    """
+    if not ranked:
+        return None
+    if not matches and (not opening or order):
+        return None
+    fields = ("player_id", "player_name", "matches_played", "wins", "points_for", "point_differential") if order else (
+        "player_id", "player_name", "rating_jupr", "starting_rating_jupr",
+    )
+    previous = {str(row["player_id"]): {key: row[key] for key in fields} for row in ranked}
+    new = set()
+    if matches:
+        tz = ZoneInfo(zone)
+        last = _match_time(matches[-1].get("date"))
+        if last is None:
+            return None
+        day = last.astimezone(tz).date()
+        played: dict[str, int] = {}
+        for game in reversed(matches):
+            at = _match_time(game.get("date"))
+            if at is None:
+                return None
+            if at.astimezone(tz).date() != day:
+                break
+            for index, slot in enumerate(("t1_p1", "t1_p2", "t2_p1", "t2_p2")):
+                pid = str(game[slot])
+                row = previous.get(pid)
+                if row is None:
+                    continue
+                played[pid] = played.get(pid, 0) + 1
+                if order:
+                    # Reverse only the counters used by this league's tiebreak.
+                    own, other = game["score_t1"], game["score_t2"]
+                    if index >= 2:
+                        own, other = other, own
+                    row["wins"] -= int(own > other)
+                    row["matches_played"] -= 1
+                    row["points_for"] -= own
+                    row["point_differential"] -= own - other
+                else:
+                    # Iterating backwards leaves the first pre-game snapshot.
+                    row["rating_jupr"] = _jupr(game.get(f"{slot}_r"))
+        if not played:
+            return None
+        for pid, count in played.items():
+            debut = previous[pid]["matches_played"] == 0 if order else lifetime_games.get(pid) == count
+            if debut:
+                new.add(pid)
+                del previous[pid]
+        basis = {"basis": "day", "date": day.isoformat()}
+    else:
+        for row in previous.values():
+            row["rating_jupr"] = row["starting_rating_jupr"]
+        basis = {"basis": "start"}
+
+    if order:
+        prior = rank_records(list(previous.values()), order)
+    else:
+        # One unavailable baseline can shift everyone else's position.
+        if any((row["rating_jupr"] or 0) <= 0 for row in previous.values()):
+            return None
+        prior = sorted(previous.values(), key=lambda row: (
+            -row["rating_jupr"], row["player_name"].casefold(), str(row["player_id"]),
+        ))
+        for rank, row in enumerate(prior, 1):
+            row["rank"] = rank
+    ranks = {str(row["player_id"]): row["rank"] for row in prior}
+    for row in ranked:
+        pid = str(row["player_id"])
+        if pid in new:
+            row["rank_debut"] = True
+        elif ranks.get(pid) is not None:
+            row["rank_delta"] = ranks[pid] - row["rank"]
+    return basis
 
 
 def _sort_rows(rows: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
@@ -755,18 +854,11 @@ def build_public_leaderboard(
         clean_status = "all"
 
     players = _fetch_players(supabase, cid) if cid else []
-    scopes = (
-        _scope_options(
-            supabase,
-            club_id=cid,
-            league_view=clean_league_view,
-        )
-        if cid
-        else (
-            [{"name": OVERALL_SCOPE, "label": "Overall", "min_games": 0}]
-            if clean_league_view == ACTIVE_LEAGUE_VIEW
-            else []
-        )
+    scopes, first_active_league = _scope_options(
+        supabase, club_id=cid, league_view=clean_league_view,
+    ) if cid else (
+        [{"name": OVERALL_SCOPE, "label": "Overall", "min_games": 0}]
+        if clean_league_view == ACTIVE_LEAGUE_VIEW else [], None,
     )
     names = [str(scope.get("name") or "") for scope in scopes]
     requested = str(
@@ -806,12 +898,19 @@ def build_public_leaderboard(
     event_highlights: dict[str, list[dict[str, Any]]] = {}
 
     metrics: dict[str, dict[str, Any]] = {}
+    matches: list[dict[str, Any]] = []
+    lifetime_games: dict[str, int] = {}
+    order = None
+    closed = False
     if selected == OVERALL_SCOPE:
         base_rows = _overall_rows(players, club_id=cid)
         min_games = settings["min_games"]
         extended = stat in EXTENDED_CARD_KEYS if stat is not None else bool(EXTENDED_CARD_KEYS.intersection(settings["cards"]))
         as_of = datetime.now(timezone.utc)
-        matches = []
+        _, period_end = _period_bounds(period)
+        closed = period_end is not None and as_of >= period_end
+        if not stat:
+            lifetime_games = {str(row["player_id"]): row["matches_played"] for row in base_rows}
         if cid and ((period["id"] is not None and stat not in EVENT_WIN_CARD_KEYS) or extended):
             matches, base_rows, metrics = _overall_statistics(
                 supabase, club_id=cid, period=period, base_rows=base_rows,
@@ -833,15 +932,17 @@ def build_public_leaderboard(
         rating_rows = _fetch_league_ratings(supabase, cid, selected) if cid else []
         unified = selected_meta.get("rating_mode") == OVERALL_STATS
         if unified:
+            order = selected_meta["standings_order"]
             from jupr_app.services.public_league_results_service import _league_matches
             matches = _league_matches(supabase, club_id=cid, league_name=selected, unified=True)
             rating_rows = project_records(
-                rating_rows, league_records(matches), {int(p["id"]): p for p in players},
+                rating_rows, league_records(matches, include_trends=not stat), {int(p["id"]): p for p in players},
                 historical=clean_league_view == PAST_LEAGUE_VIEW,
             )
         base_rows = _league_rows(rating_rows, players, club_id=cid, league_name=selected)
         if unified:
             source = {str(r["player_id"]): r for r in rating_rows}
+            metrics = source
             for row in base_rows:
                 member = source[str(row["player_id"])]
                 row.update(rating_gain_jupr=member["rating_gain_jupr"],
@@ -868,7 +969,7 @@ def build_public_leaderboard(
         status_rows = [row for row in base_rows if row.get("is_active") is not True]
     else:
         status_rows = list(base_rows)
-    ranked = _decorate_rows(
+    ranked = all_ranked if clean_status == "all" else _decorate_rows(
         status_rows,
         min_games=min_games,
         league_name=selected,
@@ -964,6 +1065,27 @@ def build_public_leaderboard(
         if selected_meta.get("rating_mode") == OVERALL_STATS:
             highlights.pop("highest_rating", None)
 
+    # Derive navigation and movement from this projection. No profile reads,
+    # extra history requests or writes, including on a search or a sort.
+    movement = None if closed else _rank_changes(
+        ranked, matches, zone=period["timezone"], order=order, lifetime_games=lifetime_games,
+        opening=period["id"] is None and all(row.get("has_start") for row in status_rows),
+    )
+    # A tie can span multiple places. Keep the payload bounded and expose
+    # the full number of leaders when more than three share podium places.
+    podium = [] if clean_search else [row for row in ranked if row.get("rank") and row["rank"] <= 3]
+    suggestions = [{"player_id": row["player_id"], "player_name": row["player_name"], "rank": row["rank"]}
+                   for row in ranked[:MAX_PLAYER_SUGGESTIONS]]
+    if snapshot is not None:
+        # Physical position, not competition rank, finds the correct page in a tie.
+        board = ranked if any(row is snapshot for row in ranked) else all_ranked
+        position = next((i for i, row in enumerate(board, 1) if row is snapshot), None)
+        snapshot = {**snapshot, "board_position": position}
+    for row in [*page_rows, *([snapshot] if snapshot else [])]:
+        trend = metrics.get(str(row["player_id"]), {}).get("rating_trend_jupr", [])
+        if len(trend) >= 2:
+            row["rating_trend_jupr"] = trend
+
     visible_rows = [*page_rows, *([snapshot] if snapshot else []),
                     *(row for entries in highlights.values() for row in entries if "badges" in row)]
     visible_ids = tuple(sorted({str(row["player_id"]) for row in visible_rows}))
@@ -1000,6 +1122,11 @@ def build_public_leaderboard(
             "leaderboard_scopes": len(scopes),
             "filtered_players": total,
         },
+        "first_active_league": first_active_league,
+        "podium": podium[:MAX_PODIUM_PLAYERS],
+        "podium_count": len(podium),
+        "player_options": suggestions,
+        "movement": movement,
         "leaderboard": page_rows,
         "snapshot": snapshot,
         "highlights": highlights,

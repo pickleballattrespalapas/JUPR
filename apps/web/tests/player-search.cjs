@@ -64,6 +64,15 @@ function Harness({ multiple = false, disabled = false }) {
   assert.match(text(tree.toJSON()), /suggestions are unavailable/);
   await type('a'); assert.equal(choices().length, 0);
   await act(async () => tree.unmount());
+  const count = pending.length;
+  await act(async () => { tree = create(h(PublicSearch, { clubSlug: 'club-a', scope: 'leaderboards', limited: true,
+    localOptions: [{ value: '42', label: 'Lina García · #54' }] })); });
+  await type('garcia'); await settle();
+  assert.match(text(choices()[0]), /Lina García · #54/);
+  await type('unlisted'); await settle();
+  assert.match(text(tree.toJSON()), /Press Search to check the full standings/);
+  assert.equal(pending.length, count, 'Typing on the leaderboard must not request a new board');
+  await act(async () => tree.unmount());
   const calls = [];
   global.fetch = async url => { calls.push(url); return { ok: true, json: async () => calls.length === 1 ? { players: Array.from({length: 1000}, (_, id) => ({ id })), pagination: { has_more: true } } : { players: [{ id: 1001 }], pagination: { has_more: false } } }; };
   const players = await fetchAllPublicPlayers('https://api.test/clubs/a/players?status=active', new AbortController().signal);

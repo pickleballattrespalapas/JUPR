@@ -15,6 +15,10 @@ export type ClubSummary = {
 export type LeaderboardTeamMember = { player_id: string | number; player_name: string };
 
 export type LeaderboardEntry = {
+  rank_delta?: number;
+  rank_debut?: boolean;
+  board_position?: number;
+  rating_trend_jupr?: number[];
   point_differential?: number;
   points_for?: number;
   rank?: number | null;
@@ -73,6 +77,11 @@ export type LeaderboardScope = {
 };
 
 export type LeaderboardResponse = {
+  first_active_league?: string | null;
+  movement?: { basis: "start" } | { basis: "day"; date: string } | null;
+  podium?: LeaderboardEntry[];
+  podium_count?: number;
+  player_options?: { player_id: string | number; player_name: string; rank: number }[];
   club: { id: string; slug: string; name: string };
   scopes: LeaderboardScope[];
   selected_scope: string;
