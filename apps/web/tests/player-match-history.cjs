@@ -18,7 +18,7 @@ let requested, history, matches, shared;
 let settings = {}, memberships = [{ league_name: "Summer League" }];
 const leagueReads = [];
 let leagueResult = {
-  league: { min_games: 6, rating_mode: "overall_stats" },
+  league: { min_games: 6 },
   player_summary: { player_id: "159", rating_jupr: 3.812, rating_delta_jupr: 0.124, games: 5, wins: 3, losses: 2 },
   award_progress: { rain_game_credits: { 159: 1 }, races: [{ eligible_count: 7, entries: [
     { player_id: 159, category_label: "Most wins", category_key: "most_wins", rank: 2, is_co_winner: true },
@@ -189,8 +189,9 @@ fixture(86, 0, 12);
   assert.match(html, /1 rain credit/);
   assert.match(html, /#2 \(tie\)/);
   assert.match(html, /of 7 eligible/);
-  assert.match(html, /League gain/);
-  assert.doesNotMatch(html, /League rating|Different award/);
+  assert.match(html, /League rating/);
+  assert.match(html, /3\.812/);
+  assert.doesNotMatch(html, /League gain|Different award/);
   assert.equal(link(html, "player-league-matches").searchParams.get("league"), "Summer 2026");
   assert.equal(link(html, "player-league-matches").searchParams.get("history"), "all");
   assert.match(html, /leagues\/Summer%202026\/standings/);
