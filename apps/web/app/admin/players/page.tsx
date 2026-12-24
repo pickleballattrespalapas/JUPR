@@ -19,6 +19,10 @@ export default async function AdminPlayersPage() {
         Guarded Next/FastAPI workflows for player roster/detail, add-player, profile and league-rating edits, social identity linking, and reviewed merge preview/execute. Use Replay History immediately after a merge if recovery is required.
       </p>
 
+      {clubId === "tres_palapas" && status?.enabled && (
+        <p><Link href="/admin/players/courtreserve-levels">Review CourtReserve levels</Link> · Compare current ratings with season highs.</p>
+      )}
+
       {error ? <p style={{ color: "#b91c1c" }}>Player Editor status is unavailable. {error}</p> : null}
 
       {status ? (

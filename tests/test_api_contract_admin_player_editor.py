@@ -228,3 +228,29 @@ def test_player_editor_ambiguous_patches_return_structured_recovery(monkeypatch)
     assert rating_response.status_code == 409
     assert rating_response.json()["detail"]["code"] == "RECOVERY_REQUIRED"
     assert rating_response.json()["detail"]["operation_key"] == "rating-update-timeout"
+
+
+def test_courtreserve_review_is_tres_only_guarded_read_and_not_cached(monkeypatch):
+    from tests.test_leaderboard_seasons import _Supabase
+
+    monkeypatch.setenv("SUPABASE_URL", "http://example.local")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "local")
+    db = _Supabase({"players": [], "matches": []})
+    monkeypatch.setattr("services.api.main.create_client", lambda *_: db)
+    path = "/admin/clubs/tres_palapas/players/editor/courtreserve-levels"
+    client = TestClient(app)
+    monkeypatch.delenv("JUPR_ENABLE_NEXT_ADMIN_PLAYER_EDITOR", raising=False)
+    assert client.get(path).status_code == 403
+    monkeypatch.setenv("JUPR_ENABLE_NEXT_ADMIN_PLAYER_EDITOR", "1")
+    assert client.get(path).status_code in (401, 403)
+    _install_auth(monkeypatch)
+    assert client.get(path.replace("tres_palapas", "other")).status_code == 403
+    assert client.post(path).status_code == 405
+    assert client.get(path + "?start=2099-01-01").status_code == 400
+    response = client.get(path, headers={"Authorization": "Bearer local"})
+    assert response.status_code == 200 and response.json()["rows"] == []
+    assert "no-store" in response.headers["cache-control"]
+    monkeypatch.setattr("services.api.admin_player_editor_routes.resolve_admin_role",
+                        lambda **_: SimpleNamespace(role="viewer"))
+    monkeypatch.setattr("services.api.admin_player_editor_routes.write_admin_activity_log", lambda *_: None)
+    assert client.get(path).status_code == 403
