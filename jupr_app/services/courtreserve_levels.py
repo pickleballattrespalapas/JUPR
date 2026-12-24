@@ -12,6 +12,7 @@ from jupr_app.data.paged_reads import DataReadUnavailable, read_all_rows
 from jupr_app.domain.league_scoring import SLOTS
 from jupr_app.domain.player_visibility import is_merged_player
 from jupr_app.domain.rating_policy import ELO_PER_JUPR
+from jupr_app.services.event_winner_service import _match_day
 from jupr_app.services.leaderboard_service import (
     LeaderboardDataUnavailable,
     _leaderboard_source_revision,
@@ -68,7 +69,10 @@ def build_level_review(db: Any, *, club_id: str, start: date | None = None,
         players = read_all_rows(lambda: db.table("players").select(
             "club_id,id,name,rating,matches_played"
         ).eq("club_id", club_id))
-        games = _overall_matches(db, club_id=club_id, period=period, now=as_of)
+        # Include the season's first date-only entry, which PCS stores at
+        # 00:00 UTC. Timed entries are filtered by the actual club day below.
+        scan = {**period, "timezone": "UTC", "end_date": None}
+        games = _overall_matches(db, club_id=club_id, period=scan, now=as_of)
     except (DataReadUnavailable, LeaderboardDataUnavailable) as exc:
         raise RuntimeError("Unable to read the complete rating history. Please refresh.") from exc
     if revision is not None and _leaderboard_source_revision(db, club_id) != revision:
@@ -80,7 +84,9 @@ def build_level_review(db: Any, *, club_id: str, start: date | None = None,
     for game in games:
         if str(game.get("rating_scope") or "").strip().lower() == "league_only":
             continue
-        day = datetime.fromisoformat(game["date"]).astimezone(ZONE).date().isoformat()
+        day = _match_day(game["date"], ZONE)
+        if not period["start_date"] <= day <= period["end_date"]:
+            continue
         for slot in SLOTS:
             histories[int(game[slot])].append((
                 day, _rating(game.get(slot + "_r")), _rating(game.get(slot + "_r_end"))
@@ -103,6 +109,9 @@ def build_level_review(db: Any, *, club_id: str, start: date | None = None,
                 flags.append("Check current rating")
             if any(before is None or after is None for _, before, after in history):
                 flags.append("Missing rating history")
+            # An evening game can follow the next day's UTC placeholder in
+            # time order. Preserve game order within each played day.
+            history.sort(key=lambda item: item[0])
             for index, (day, before, after) in enumerate(history):
                 # A returning player's opening rating counts. An unrated
                 # player's initial estimate has never been an earned rating.
