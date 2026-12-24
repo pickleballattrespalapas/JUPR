@@ -22,7 +22,7 @@
     "@hello-pangea/dnd": "18.0.1",
     "html-to-image": "1.11.13",
     "jspdf": "4.2.1",
-    "next": "16.4.2",
+    "next": "16.5.3",
     "qrcode.react": "4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -33,7 +33,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "eslint": "10.13.0",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.5.3",
     "jsqr": "1.4.0",
     "react-test-renderer": "19.3.1",
     "typescript": "5.5.3"
