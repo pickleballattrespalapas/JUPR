@@ -1,6 +1,5 @@
 import styles from "./leaderboards.module.css";
 import { statLeaderboardHref } from "@/lib/statLeaderboardLinks";
-import PublicControls from "@/components/PublicControls";
 import PublicPlayerSearch from "@/components/PublicPlayerSearch";
 import { Display } from "@/components/ClubDisplay";
 import Link from "@/components/PublicClubLink";
@@ -8,7 +7,7 @@ import { getClubLeaderboard } from "@/lib/api";
 import type { LeaderboardEntry } from "@/lib/api";
 import {
   DEFAULT_LEADERBOARD_CARDS, LEADERBOARD_CARD_LABELS, LEADERBOARD_CARD_DETAILS, leaderboardSettings,
-  type LeaderboardCard,
+  type DisplayKey, type LeaderboardCard,
 } from "@/lib/clubSite";
 
 type LeaderboardPageProps = {
@@ -16,7 +15,7 @@ type LeaderboardPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
-type SortKey = "rank" | "rating" | "matches" | "win_pct" | "gain" | "name";
+type SortKey = "rank" | "rating" | "matches" | "win_pct" | "wins" | "gain" | "name";
 type StatusKey = "active" | "inactive" | "all";
 type LeagueView = "active" | "past";
 
@@ -47,7 +46,7 @@ function firstParam(searchParams: Awaited<LeaderboardPageProps["searchParams"]>,
 }
 
 function normalizeSort(value: string | null): SortKey {
-  if (value === "rating" || value === "matches" || value === "win_pct" || value === "gain" || value === "name") return value;
+  if (value === "rating" || value === "matches" || value === "win_pct" || value === "wins" || value === "gain" || value === "name") return value;
   return "rank";
 }
 
@@ -236,36 +235,87 @@ function PlayerName({ row, clubSlug }: { row: LeaderboardEntry; clubSlug: string
     : <Link prefetch={false} href={playerHref(clubSlug, row.player_id)}>{row.player_name}</Link>;
 }
 
-function Podium({ rows, clubSlug, unified, order, count, selected }: {
-  rows: LeaderboardEntry[]; clubSlug: string; unified: boolean; order?: string; count: number; selected: string;
-}) {
-  if (rows.length === 0) return null;
-  const pointsFirst = order === "points_then_point_differential";
-  return (
-    <section aria-label="Current leaders" className={styles.podium} data-testid="leaderboard-podium">
-      {rows.map(row => (
-        <article key={row.player_id ?? row.player_name} data-place={row.rank} data-selected={String(row.player_id) === selected}>
-          <div className={styles.place}>
-            <strong>#{row.rank}</strong>
-            <Display field="rating_changes"><RankMove row={row} /></Display>
-          </div>
-          <strong><PlayerName row={row} clubSlug={clubSlug} /></strong>
-          {unified
-            ? <Display field="records"><b>{pointsFirst ? `${row.points_for ?? 0} pts` : `${row.wins ?? 0} wins`}</b></Display>
-            : <Display field="ratings"><b>{ratingLabel(row.rating_jupr)}</b></Display>}
-          <Display field="records"><small>{unified && !pointsFirst
-            ? order === "wins_then_total_points" ? `${row.points_for ?? 0} points` : `${(row.point_differential ?? 0) > 0 ? "+" : ""}${row.point_differential ?? 0} diff`
-            : `${row.wins ?? 0}–${row.losses ?? 0} W–L`}</small></Display>
-        </article>
-      ))}
-      {count > rows.length && <p>{count} players share the top three places. <a href="#standings">See all ties ↓</a></p>}
-    </section>
-  );
+const sortLabels: Record<SortKey, string> = {
+  rank: "Rank", win_pct: "Win %", gain: "Gain", matches: "Games", wins: "Wins", rating: "Rating", name: "Name",
+};
+
+const sortFields: Partial<Record<SortKey, DisplayKey>> = {
+  rating: "ratings", gain: "rating_changes", matches: "match_counts", wins: "records", win_pct: "win_percentage",
+};
+
+const podiumTitles: Record<SortKey, string> = {
+  rank: "Standings leaders", win_pct: "Best win percentage", gain: "Rating gain", matches: "Most games played",
+  wins: "Most wins", rating: "Highest rating", name: "",
+};
+
+function statResult(row: LeaderboardEntry, sort: SortKey) {
+  if (sort === "win_pct") return percentLabel(row.win_pct);
+  if (sort === "gain") return signedRatingLabel(row.rating_gain_jupr);
+  if (sort === "matches") return `${matchesPlayed(row)} ${matchesPlayed(row) === 1 ? "game" : "games"}`;
+  if (sort === "wins") return `${row.wins} ${row.wins === 1 ? "win" : "wins"}`;
+  return ratingLabel(row.rating_jupr);
 }
 
-const sortLabels: Record<SortKey, string> = {
-  rank: "Rank", rating: "Rating", gain: "Gain", win_pct: "Win %", matches: "Games", name: "Name",
-};
+function Podium({ rows, clubSlug, unified, order, count, selected, sort, standingsHref, ties }: {
+  rows: LeaderboardEntry[]; clubSlug: string; unified: boolean; order?: string; count: number; selected: string;
+  sort: SortKey; standingsHref: string; ties: LeaderboardEntry[];
+}) {
+  if (!rows.length || sort === "name") return null;
+  const byRank = sort === "rank";
+  // A cached earlier API response only knows about rank. Never present those
+  // players as leaders of another statistic while the new API rolls out.
+  if (!byRank && rows.some(row => row.stat_place == null)) return null;
+  const pointsFirst = order === "points_then_point_differential";
+  const title = unified && sort === "gain" ? "League rating gain" : podiumTitles[sort];
+  const groups = [1, 2, 3].map(place => ({
+    place, people: rows.filter(row => (byRank ? row.rank : row.stat_place) === place),
+  })).filter(group => group.people.length);
+  return (
+    <Display field={sortFields[sort]}>
+      <section aria-label={title} data-testid="leaderboard-podium" data-stat={sort}>
+        <div className={styles.podiumTitle}>
+          <strong>{title}</strong>
+          {!byRank && <span>Rank in the table stays the same.</span>}
+        </div>
+        <div className={styles.podium}>
+          {groups.map(({ place, people }, index) => {
+            const leader = people[0];
+            const extra = index === groups.length - 1 ? Math.max(0, count - rows.length) : 0;
+            const members = extra ? [...people, ...ties] : people;
+            const tied = people.length + extra > 1;
+            const names = <div className={styles.names}>
+              {members.map(row => (
+                <strong key={row.player_id ?? row.player_name}>
+                  <PlayerName row={row} clubSlug={clubSlug} />
+                </strong>
+              ))}
+              {extra > ties.length && <Link href={standingsHref}>View full standings</Link>}
+            </div>;
+            return (
+              <article key={place} data-place={place} data-selected={members.some(row => String(row.player_id) === selected)}>
+                <div className={styles.place}>
+                  <strong>{tied ? "Tied " : ""}#{place}</strong>
+                  {byRank && !tied && <Display field="rating_changes"><RankMove row={leader} /></Display>}
+                </div>
+                {extra ? <details className={styles.ties}>
+                  <summary>View {people.length + extra} tied players</summary>
+                  {names}
+                </details> : names}
+                {byRank && unified
+                  ? <Display field="records"><b>{pointsFirst ? `${leader.points_for ?? 0} pts` : statResult(leader, "wins")}</b>
+                    <small>{order === "wins_then_total_points" ? `${leader.points_for ?? 0} points` :
+                      `${(leader.point_differential ?? 0) > 0 ? "+" : ""}${leader.point_differential ?? 0} diff`}</small></Display>
+                  : <Display field={byRank ? "ratings" : undefined}><b>{statResult(leader, sort)}</b></Display>}
+                {!tied && !(byRank && unified) && sort !== "wins" &&
+                  <Display field="records"><small>{leader.wins ?? 0}–{leader.losses ?? 0} W–L</small></Display>}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    </Display>
+  );
+}
 
 function FilterInputs({ state, omit = [] }: { state: ViewState; omit?: string[] }) {
   const values = {
@@ -352,14 +402,17 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
   const position = snapshot?.board_position ?? snapshot?.rank;
   const locate = pageHref(clubSlug, state, {
     player: pinned, search: "", status: outsideStatus ? "all" : state.status,
-    sort: "rank", page: Math.ceil((position || 1) / pageSize),
+    sort: outsideStatus ? "rank" : state.sort, page: Math.ceil((position || 1) / pageSize),
   }, `standing-${encodeURIComponent(pinned)}`);
   const choices = (data.player_options ?? entries).flatMap(row => row.player_id == null ? [] : [{
     value: String(row.player_id), label: `${row.player_name} · #${row.rank ?? "—"}`,
   }]);
   const population = state.status === "all" ? data.summary.ranked_players :
     state.status === "active" ? data.summary.active_players : data.summary.inactive_players;
-  const podium = data.podium ?? entries.filter(row => row.rank && row.rank <= 3).sort((a, b) => Number(a.rank) - Number(b.rank));
+  const podium = data.podium ?? [];
+  const byStat = state.sort !== "rank" && state.sort !== "name";
+  const sortDirection = (sort: SortKey) => state.sort !== sort ? undefined :
+    sort === "name" || sort === "rank" ? "ascending" as const : "descending" as const;
   const leagues = data.scopes.filter(scope => scope.name !== "OVERALL");
   const past = state.leagueView === "past";
   const activeLeague = data.first_active_league ?? (past ? undefined : leagues[0]?.name);
@@ -451,6 +504,9 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
             <Link href={pageHref(clubSlug, state, { player: "", search: "", page: search ? 1 : page })}>Clear</Link>
           </div>
           <dl className={styles.metrics}>
+            {byStat && !outsideStatus && snapshot.stat_place != null && <Display field={sortFields[state.sort]}>
+              <div><dt>{sortLabels[state.sort]} place</dt><dd>#{snapshot.stat_place}</dd></div>
+            </Display>}
             <div><dt>Rank</dt><dd>#{snapshot.rank ?? "—"} <Display field="rating_changes"><RankMove row={snapshot} /></Display></dd></div>
             <Display field="ratings"><div><dt>{ratingTitle}</dt><dd>{ratingLabel(snapshot.rating_jupr)}</dd></div></Display>
             <Display field="rating_changes"><div><dt>{unified ? "League gain" : "Gain"}</dt><dd>{signedRatingLabel(snapshot.rating_gain_jupr)}</dd></div></Display>
@@ -476,8 +532,22 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
       )}
       {selectedPlayer && !snapshot && <p className={styles.note}>This player has no standing in this group. <Link href={pageHref(clubSlug, state, { player: "" })}>Clear player</Link></p>}
 
-      {!search && podium.length > 0 && <Podium rows={podium} count={data.podium_count ?? podium.length}
-        clubSlug={clubSlug} selected={pinned} unified={unified} order={data.scope?.standings_order} />}
+      {entries.length > 0 && (
+        <nav className={styles.sort} aria-label="Sort standings" id="leaderboard-sort">
+          <strong>Sort by</strong>
+          {(Object.keys(sortLabels) as SortKey[]).map(sort => (
+            <Display key={sort} field={sortFields[sort]}>
+              <Link href={pageHref(clubSlug, state, { sort, page: 1 }, "leaderboard-sort")}
+                aria-current={state.sort === sort ? "page" : undefined}>
+                {sortLabels[sort]}
+              </Link>
+            </Display>
+          ))}
+        </nav>
+      )}
+      {!search && <Podium rows={podium} ties={data.podium_ties ?? []} count={data.podium_count ?? podium.length}
+        clubSlug={clubSlug} selected={pinned} unified={unified} order={data.scope?.standings_order} sort={state.sort}
+        standingsHref={pageHref(clubSlug, state, { page: 1 }, "standings")} />}
       <div id="standings" className={styles.heading}>
         <h2>{overall ? "Overall standings" : selectedLeague || "Past leagues"}</h2>
         {(!overall || settings.show_summary) && (
@@ -492,18 +562,6 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
       </Display>}
       {entries.length > 0 && (
         <div className={styles.order}>
-          <PublicControls label={`Sort by ${sortLabels[state.sort].toLowerCase()}`} resetKey={JSON.stringify(state)}>
-            <nav className={styles.actions} aria-label="Sort standings">
-              {(Object.keys(sortLabels) as SortKey[]).map(sort => (
-                <Display key={sort} field={sort === "gain" ? "rating_changes" : sort === "rating" ? "ratings" :
-                  sort === "matches" ? "match_counts" : sort === "win_pct" ? "win_percentage" : undefined}>
-                  <Link href={pageHref(clubSlug, state, { sort, page: 1 })} aria-current={state.sort === sort ? "page" : undefined}>
-                    {sortLabels[sort]}
-                  </Link>
-                </Display>
-              ))}
-            </nav>
-          </PublicControls>
           <Display field="rating_changes">
             <div className={styles.legend}>
               {movement && <span>{movement.basis === "day" ? `↑ ↓ Places gained or lost on ${dateLabel(movement.date)} within this group.`
@@ -532,14 +590,14 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
           <table className={styles.table} data-testid="leaderboard-table">
             <caption className={styles.sr}>{overall ? "Overall" : selectedLeague} leaderboard standings</caption>
             <thead><tr>
-              <th scope="col">Rank</th><th scope="col">Player</th>
-              <Display field="ratings"><th scope="col">{ratingTitle}</th></Display>
-              <Display field="rating_changes"><th scope="col">{unified ? "League gain" : "Gain"}</th></Display>
+              <th scope="col" aria-sort={sortDirection("rank")}>Rank</th><th scope="col" aria-sort={sortDirection("name")}>Player</th>
+              <Display field="ratings"><th scope="col" aria-sort={sortDirection("rating")}>{ratingTitle}</th></Display>
+              <Display field="rating_changes"><th scope="col" aria-sort={sortDirection("gain")}>{unified ? "League gain" : "Gain"}</th></Display>
               {unified ? <Display field="records"><th scope="col">Points / Diff</th></Display>
                 : <Display field="rating_changes"><th scope="col">Gap</th></Display>}
-              <Display field="match_counts"><th scope="col">Games</th></Display>
-              <Display field="records"><th scope="col">W-L</th></Display>
-              <Display field="win_percentage"><th scope="col">Win %</th></Display>
+              <Display field="match_counts"><th scope="col" aria-sort={sortDirection("matches")}>Games</th></Display>
+              <Display field="records"><th scope="col" aria-sort={sortDirection("wins")}>W-L</th></Display>
+              <Display field="win_percentage"><th scope="col" aria-sort={sortDirection("win_pct")}>Win %</th></Display>
               {!overall && <Display field="qualification"><th scope="col">Qualification</th></Display>}
               <Display field="player_status"><th scope="col">Status</th></Display>
             </tr></thead>
@@ -556,6 +614,9 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
                     </td>
                     <td className={styles.player}>
                       <strong id={id != null && !selected ? playerAnchor(id) : undefined}><PlayerName row={entry} clubSlug={clubSlug} /></strong>
+                      {byStat && entry.stat_place != null && <Display field={sortFields[state.sort]}>
+                        <small className={styles.statPlace}>{sortLabels[state.sort]} #{entry.stat_place}</small>
+                      </Display>}
                       {snapshotLink && (selected ? <a href="#player-snapshot">Selected ↑</a> :
                         <Link prefetch={false} href={snapshotLink} aria-label={`Show standing for ${entry.player_name}`}>Show standing</Link>)}
                     </td>
@@ -571,7 +632,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
                       </td>
                     </Display>
                     {unified ? <Display field="records"><td data-label="Points / Diff">{entry.points_for ?? 0} / {entry.point_differential ?? 0}</td></Display>
-                      : <Display field="rating_changes"><td data-label="Gap">{entry.rank === 1 ? "Leader" : ratingLabel(entry.gap_jupr)}</td></Display>}
+                      : <Display field="rating_changes"><td data-label="Gap">{entry.rank === 1 ? (byStat ? "Top rated" : "Leader") : ratingLabel(entry.gap_jupr)}</td></Display>}
                     <Display field="match_counts"><td data-label="Games">{matchesPlayed(entry)}</td></Display>
                     <Display field="records"><td data-label="W-L">{entry.wins ?? 0}–{entry.losses ?? 0}</td></Display>
                     <Display field="win_percentage"><td data-label="Win %">{percentLabel(entry.win_pct)}</td></Display>

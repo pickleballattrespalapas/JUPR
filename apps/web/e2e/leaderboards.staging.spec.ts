@@ -64,6 +64,26 @@ test("search and pagination preserve rank and the league picker is reachable", a
   }
 });
 
+test("choosing a statistic changes the podium for the entire field", async ({ page }) => {
+  await page.goto(`${url}?status=all&per_page=1`, { waitUntil: "domcontentloaded" });
+  const controls = page.getByRole("navigation", { name: "Sort standings" });
+  const podium = page.getByTestId("leaderboard-podium");
+  for (const [label, stat] of [["Games", "matches"], ["Win %", "win_pct"], ["Gain", "gain"], ["Wins", "wins"]]) {
+    const link = controls.getByRole("link", { name: label, exact: true });
+    if (!await link.count()) continue;
+    await link.click();
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await expect(podium).toHaveAttribute("data-stat", stat);
+    const first = (await page.getByTestId("leaderboard-row").locator("strong").first().innerText()).trim();
+    await expect(podium).toContainText(first);
+    await page.getByTestId("leaderboard-pagination").getByRole("link", { name: "Next" }).click();
+    await expect(page).toHaveURL(/page=2(?:&|#|$)/);
+    await expect(podium).toContainText(first);
+  }
+  await controls.getByRole("link", { name: "Name", exact: true }).click();
+  await expect(podium).toHaveCount(0);
+});
+
 test("leaderboard has explicit filtered-empty and API-error states", async ({ page }) => {
   await page.goto(`${url}?status=all&q=__jupr_no_player_7a9f31__`, { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("leaderboard-filter-empty-state")).toContainText("No players match");

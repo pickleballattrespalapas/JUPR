@@ -536,7 +536,7 @@ def _normalize_public_leaderboard_rows(rows: list[dict[str, Any]]) -> list[dict[
     normalized: list[dict[str, Any]] = []
     for idx, row in enumerate(rows, start=1):
         clean = {key: row.get(key) for key in PUBLIC_LEADERBOARD_ENTRY_FIELDS if key in row}
-        for key in ("rank_delta", "board_position"):
+        for key in ("rank_delta", "board_position", "stat_place"):
             if type(row.get(key)) is int:
                 clean[key] = row[key]
         if row.get("rank_debut") is True:
@@ -657,6 +657,12 @@ def _normalize_public_leaderboard_projection(payload: dict[str, Any]) -> dict[st
         "movement": comparison,
         "podium": _normalize_public_leaderboard_rows((payload.get("podium") or [])[:MAX_PODIUM_PLAYERS]),
         "podium_count": max(0, int(payload.get("podium_count") or 0)),
+        "podium_ties": [
+            {"player_id": row["player_id"], "player_name": row["player_name"]}
+            for row in (payload.get("podium_ties") or [])[:MAX_PLAYER_SUGGESTIONS - MAX_PODIUM_PLAYERS]
+            if isinstance(row, dict) and type(row.get("player_id")) in (str, int)
+            and isinstance(row.get("player_name"), str)
+        ],
         "player_options": [
             {"player_id": row["player_id"], "player_name": row["player_name"], "rank": row["rank"]}
             for row in (payload.get("player_options") or [])[:MAX_PLAYER_SUGGESTIONS]
