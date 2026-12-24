@@ -345,6 +345,8 @@ def test_homepage_events_use_existing_revision_and_publication_boundary(setup):
     {'title': ' '}, {'start_date': '2027-02-29'}, {'start_time': '24:00'},
     {'hide_after': '2026-12-01T13:60'}, {'hide_after': '2026-02-30T14:00'},
     {'url': 'javascript:alert(1)'}, {'url': '//app.courtreserve.com/'},
+    {'url': EVENT['url'] + '?resId=12&secret=value'}, {'url': EVENT['url'] + '?resId=x'},
+    {'url': EVENT['url'].replace('app.', 'staff.')}, {'url': EVENT['url'] + '#staff'},
     {'url': EVENT['url'] + '?token=private'}, {'url': EVENT['url'].replace('.com', '.com.evil.com')},
     {'url': 'https://app.courtreserve.com/Admin/Events/8043/2308082'}, {'attendees': ['Member']},
     {'url': '/clubs/alpha/tournament-registration?tournament_id=id-1&token=private'},
@@ -364,3 +366,15 @@ def test_homepage_events_bounded_and_unique():
     ]:
         with pytest.raises(ValidationError):
             SiteDocument(name='Alpha', homepage_events=rows)
+
+
+def test_public_courtreserve_event_codes_and_reservation_queries():
+    link = "https://mobileapp.courtreserve.com/Online/Events/Details/8043/ABC1234"
+    camp = link.replace("mobileapp.", "app.") + "?resId=12345678"
+    for url in [link, camp]:
+        doc = SiteDocument(name="Alpha", homepage_events=[{**EVENT, "url": url}])
+        assert doc.homepage_events[0].url == url
+    with pytest.raises(ValidationError, match="only once per date"):
+        SiteDocument(name="Alpha", homepage_events=[
+            {**EVENT, "url": link}, {**EVENT, "id": "same-occurrence", "url": camp},
+        ])

@@ -18,7 +18,7 @@ export const blankEvent: HomepageEvent = {
   id: "", title: "", start_date: "", start_time: "", hide_after: "", url: "",
   level: "", price: "", description: "", featured: false,
 };
-const courtReserve = /^https:\/\/app\.courtreserve\.com\/Online\/Events\/(?:Public|Details)\/(\d+\/\d+)\/?$/i;
+const courtReserve = /^https:\/\/(?:mobile)?app\.courtreserve\.com\/Online\/Events\/(?:Public|Details)\/(\d+\/[a-z0-9]+)\/?(?:\?resId=\d+)?$/i;
 const tournament = /^\/clubs\/([a-z0-9_-]+)\/tournament-registration\?tournament_id=[a-zA-Z0-9_-]+$/;
 const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
 
