@@ -129,8 +129,9 @@ export default async function PublicLeaguePlayerSummariesPage(props: Props) {
                 <Link href={`/clubs/${params.clubSlug}/players/${selectedPlayerId}`}>Open full player profile</Link>
               </div>
               <div style={{ textAlign: "right" }}>
+                {data.league?.rating_mode === "overall_stats" && <div>{data.league.rating_as_of === "last_game" ? "Overall at last game" : "Overall rating"}</div>}
                 <strong style={{ fontSize: "1.15rem" }}>{ratingLabel(summary.rating_jupr)}</strong>
-                <div style={{ color: "#64748b" }}>{deltaLabel(summary.rating_delta_jupr)} season</div>
+                <div style={{ color: "#64748b" }}>{deltaLabel(summary.rating_delta_jupr)} {data.league?.rating_mode === "overall_stats" ? "league gain" : "season"}</div>
               </div>
             </div>
           </article>

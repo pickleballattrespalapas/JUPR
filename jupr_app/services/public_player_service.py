@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import OVERALL_STATS, eligible_games, league_records, project_records, uses_overall
+
 from jupr_app.domain.gamification.badge_policy import badges_enabled
 
 from jupr_app.domain.player_visibility import is_merged_player
@@ -24,7 +26,7 @@ PLAYER_SELECT = "id,club_id,name,public_alias,rating,starting_rating,wins,losses
 PLAYER_BASE_SELECT = "id,club_id,name,public_alias,rating,wins,losses,matches_played,active,last_game_at,inactive_at,singles_rating,singles_wins,singles_losses,singles_matches_played,singles_last_game_at"
 PLAYER_MINIMAL_SELECT = "id,club_id,name,public_alias,rating,wins,losses,matches_played"
 LEAGUE_RATINGS_SELECT = "id,club_id,player_id,league_name,rating,starting_rating,wins,losses,matches_played,is_active"
-LEAGUE_META_VISIBILITY_SELECT = "club_id,league_name,is_active,status"
+LEAGUE_META_VISIBILITY_SELECT = "club_id,league_name,is_active,status,match_format,rules_config"
 MATCH_SELECT = "*"
 PLAYER_BADGE_SELECT = "id,club_id,player_id,badge_id,earned_at,context_type,context_id,value_num,value_json,revoked_at"
 PLAYER_BADGE_FALLBACK_SELECT = "club_id,player_id,badge_id,earned_at,context_type,context_id,value_num,value_json"
@@ -267,7 +269,7 @@ def _fetch_league_ratings(supabase: Any, club_id: str, player_id: int | str | No
         return []
 
 
-def _public_league_names(supabase: Any, club_id: str) -> set[str]:
+def _public_league_names(supabase: Any, club_id: str) -> dict[str, dict]:
     try:
         rows = _safe_rows(
             supabase.table("leagues_metadata")
@@ -276,9 +278,9 @@ def _public_league_names(supabase: Any, club_id: str) -> set[str]:
             .execute()
         )
     except Exception:
-        return set()
+        return {}
     return {
-        str(row.get("league_name") or "").strip()
+        str(row.get("league_name") or "").strip(): row
         for row in rows
         if league_is_public(row)
     }
@@ -1044,14 +1046,24 @@ def get_public_player_profile(
         return None
     player = _player_base(row)
     public_league_names = _public_league_names(supabase, cid)
-    league_ratings = [
-        _public_league_rating(row)
-        for row in _fetch_league_ratings(supabase, cid, player_id)
-        if str(row.get("league_name") or "").strip() in public_league_names
-    ]
+    matches = _fetch_player_matches(supabase, cid, player_id)
+    league_ratings = []
+    for member in _fetch_league_ratings(supabase, cid, player_id):
+        name = str(member.get("league_name") or "").strip()
+        meta = public_league_names.get(name)
+        if not meta:
+            continue
+        if uses_overall(meta):
+            games = eligible_games(matches, club_id=cid, league_name=name)
+            historical = meta.get("status") in {"archived", "ended"}
+            member = project_records([member], league_records(games), {int(player_id): row},
+                                     historical=historical)[0]
+            league_ratings.append({**_public_league_rating(member), "rating_mode": OVERALL_STATS,
+                                   "rating_gain_jupr": member["rating_gain_jupr"]})
+        else:
+            league_ratings.append(_public_league_rating(member))
     league_ratings.sort(key=lambda r: str(r.get("league_name") or "").casefold())
 
-    matches = _fetch_player_matches(supabase, cid, player_id)
     name_by_id = _match_player_names(supabase, cid, matches)
     rating = _rating_projection(player, matches, player_id=player_id)
     points_by_match = {str(point.get("match_id")): point for point in rating["history"] if point.get("match_id") is not None}

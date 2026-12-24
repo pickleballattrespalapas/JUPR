@@ -221,7 +221,7 @@ def test_duplicate_league_draft_copies_configuration_without_history(monkeypatch
     assert created["is_active"] is False
     assert created["schedule_config"] == {"weekday": 1, "weeks": 8}
     assert created["court_board_defaults"] == {"total_courts": 4}
-    assert created["rules_config"] == {"overview": {"league_type": "Ladder"}}
+    assert created["rules_config"] == {"overview": {"league_type": "Ladder"}, "rating_mode": "overall_stats"}
     assert created["awards_config"] == {"default_depth": 1}
     assert "started_at" not in created
     assert "ended_at" not in created

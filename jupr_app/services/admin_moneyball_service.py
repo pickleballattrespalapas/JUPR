@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import uses_overall
+
 import os
 import re
 from datetime import datetime, timezone
@@ -88,19 +90,19 @@ def _players(supabase: Any, *, club_id: str) -> list[dict[str, Any]]:
 
 def _league_options(supabase: Any, *, club_id: str) -> list[str]:
     try:
-        rows = _safe_rows(supabase.table("leagues_metadata").select("league_name,is_active,status").eq("club_id", str(club_id)).execute())
+        rows = _safe_rows(supabase.table("leagues_metadata").select("league_name,is_active,status,match_format,rules_config").eq("club_id", str(club_id)).execute())
     except Exception:
         rows = []
     options = ["OVERALL"]
     for row in rows:
         name = _clean_text(row.get("league_name"), limit=120)
-        if name and (bool(row.get("is_active", False)) or str(row.get("status") or "").lower() == "active"):
+        if name and not uses_overall(row) and (bool(row.get("is_active", False)) or str(row.get("status") or "").lower() == "active"):
             options.append(name)
     return sorted(set(options), key=lambda value: (value != "OVERALL", value.lower()))
 
 
 def _league_ratings(supabase: Any, *, club_id: str, league_name: str) -> dict[int, float]:
-    if str(league_name or "") == "OVERALL":
+    if league_name == "OVERALL" or league_name not in _league_options(supabase, club_id=club_id):
         return {}
     try:
         rows = _safe_rows(supabase.table("league_ratings").select("player_id,league_name,rating").eq("club_id", str(club_id)).eq("league_name", str(league_name)).execute())

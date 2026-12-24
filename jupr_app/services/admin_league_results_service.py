@@ -11,7 +11,7 @@ from jupr_app.services.public_league_visibility import league_is_public
 
 ADMIN_LEAGUE_RESULTS_META_SELECT = (
     "id,club_id,league_name,league_type,match_format,is_active,status,min_games,k_factor,"
-    "schedule_config,awards_config"
+    "schedule_config,rules_config,awards_config"
 )
 
 

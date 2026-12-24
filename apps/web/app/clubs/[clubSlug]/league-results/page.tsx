@@ -269,7 +269,7 @@ function StatTable({ rows, clubSlug, title }: { rows: LeagueResultsStatRow[]; cl
   );
 }
 
-function PlayerTrend({ rows, playerName }: { rows: LeagueResultsStatRow[]; playerName: string }) {
+function PlayerTrend({ rows, playerName, unified }: { rows: LeagueResultsStatRow[]; playerName: string; unified: boolean }) {
   const sortedRows = [...rows].sort((a, b) => safeNumber(a.week_num) - safeNumber(b.week_num));
   const ranked = sortedRows.filter((row) => row.rank != null);
   const maxRank = Math.max(...ranked.map((row) => safeNumber(row.rank)), 0);
@@ -304,7 +304,7 @@ function PlayerTrend({ rows, playerName }: { rows: LeagueResultsStatRow[]; playe
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "1rem", marginTop: "1rem" }}>
-      <BarList title={`${playerName} — rating rank by week`} rows={rankRows} emptyText="No weekly rankings are available." />
+      <BarList title={`${playerName} — ${unified ? "league" : "rating"} rank by week`} rows={rankRows} emptyText="No weekly rankings are available." />
       <BarList title={`${playerName} — games by week`} rows={gamesRows} />
       <BarList title={`${playerName} — win % by week`} rows={winRows} />
       <BarList title={`${playerName} — weekly rating Δ`} rows={deltaRows} />
@@ -329,6 +329,7 @@ export default async function LeagueResultsPage(props: LeagueResultsPageProps) {
     weeklyMinGames
   );
   const selectedLeague = data?.selected_league ?? null;
+  const unified = data?.league?.rating_mode === "overall_stats";
   const selectedWeek = data?.selected_week ?? null;
   const seasonRankHref = (key: string) => statLeaderboardHref(clubSlug, key, {
     source: "season", league: selectedLeague ?? undefined,
@@ -412,11 +413,13 @@ export default async function LeagueResultsPage(props: LeagueResultsPageProps) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem", marginBottom: "1rem" }}>
             <article style={cardStyle}><strong>League</strong><br />{selectedLeague}</article>
             <article style={cardStyle}><strong>Minimum games</strong><br />{data.league?.min_games ?? 0}</article>
-            <article style={cardStyle}>
+            {unified ? (
+              <article style={cardStyle}><strong>Rating</strong><br />Overall doubles</article>
+            ) : <article style={cardStyle}>
               <strong>Rating sensitivity</strong><br />
               {data.league?.k_factor ?? "Default"}<br />
               <small style={{ color: "#64748b" }}>Higher values mean larger rating changes.</small>
-            </article>
+            </article>}
             <article style={cardStyle}><strong>Weeks with results</strong><br />{data.weeks.length}</article>
           </div>
 
@@ -475,7 +478,7 @@ export default async function LeagueResultsPage(props: LeagueResultsPageProps) {
               <p style={{ color: "#64748b" }}>
                 All league players are listed below. Choose how you&apos;d like to sort them.
               </p>
-              <LeaguePlayerRoster standings={data.standings} clubSlug={clubSlug} />
+              <LeaguePlayerRoster league={data.league} standings={data.standings} clubSlug={clubSlug} />
 
               <h2>Season highlights</h2>
               <p style={{ color: "#64748b" }}>Season totals only; win-percentage leaders must meet the league minimum of {data.season_highlights.min_games ?? 1} games.</p>
@@ -512,11 +515,11 @@ export default async function LeagueResultsPage(props: LeagueResultsPageProps) {
               </p>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0.75rem" }}>
                 <article style={cardStyle}><strong>Rank</strong><br />{data.player_summary?.rank ?? "—"}</article>
-                <Display field="ratings"><article style={cardStyle}><strong>League JUPR</strong><br />{ratingLabel(data.player_summary?.rating_jupr)}</article></Display>
+                <Display field="ratings"><article style={cardStyle}><strong>{unified ? (data.league?.rating_as_of === "last_game" ? "Overall at last game" : "Overall rating") : "League JUPR"}</strong><br />{ratingLabel(data.player_summary?.rating_jupr)}</article></Display>
                 <Display field="match_counts"><article style={cardStyle}><strong>Games</strong><br />{data.player_summary?.games ?? 0}</article></Display>
                 <Display field="win_percentage"><article style={cardStyle}><strong>Win %</strong><br />{percentLabel(data.player_summary?.win_pct)}</article></Display>
               </div>
-              <PlayerTrend rows={playerWeeklyRows} playerName={selectedPlayerName} />
+              <PlayerTrend unified={unified} rows={playerWeeklyRows} playerName={selectedPlayerName} />
               <h3>Weekly results</h3>
               <StatTable title="Weekly" rows={playerWeeklyRows} clubSlug={clubSlug} />
               <h3>Recent matches</h3>

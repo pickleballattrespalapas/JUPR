@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import uses_overall
+
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import math
 import unicodedata
@@ -701,6 +703,7 @@ def replay_history(
                     f"{_norm_league(r.get('league_name'))}."
                 )
             managed_leagues[league_key] = {
+                "overall_stats": uses_overall(r),
                 "league_name": _norm_league(r.get("league_name")),
                 "match_format": str(r.get("match_format") or "").strip().casefold(),
                 "k_factor": int(
@@ -927,13 +930,14 @@ def replay_history(
                 and rating_scope != "overall_only"
                 and in_scope
             )
+            overall_stats = managed_leagues.get(lg.casefold(), {}).get("overall_stats", False)
             if do_league:
                 ir1 = gir(p1, lg, seed_rating=sr1)
                 ir2 = gir(p2, lg, seed_rating=sr2)
                 ir3 = gir(p3, lg, seed_rating=sr3)
                 ir4 = gir(p4, lg, seed_rating=sr4)
 
-                di1, di2 = calculate_hybrid_elo(
+                di1, di2 = (0.0, 0.0) if overall_stats else calculate_hybrid_elo(
                     (ir1 + ir2) / 2,
                     (ir3 + ir4) / 2,
                     s1,
@@ -986,7 +990,10 @@ def replay_history(
                     if key not in island_map:
                         gir(int(pid), lg, seed_rating=float(gr(pid)))
 
-                    island_map[key]["r"] += float(delta) + float(bonus)
+                    if overall_stats:
+                        island_map[key]["r"] = gr(pid)
+                    else:
+                        island_map[key]["r"] += float(delta) + float(bonus)
                     island_map[key]["mp"] += 1
                     if won_flag:
                         island_map[key]["w"] += 1
@@ -1015,7 +1022,7 @@ def replay_history(
                         **rating_calculation_metadata(
                             overall_k_factor=float(DEFAULT_K_FACTOR),
                             league_k_factor=(
-                                float(k_for(lg)) if do_league else None
+                                float(k_for(lg)) if do_league and not overall_stats else None
                             ),
                         ),
                     }

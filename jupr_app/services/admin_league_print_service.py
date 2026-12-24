@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import league_records, uses_overall
+
 import re
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -386,7 +388,12 @@ def build_admin_league_printout(
         raise ValueError("league_name is required")
 
     detail = get_admin_league_manager_detail(supabase, club_id=str(club_id), league_name=clean_league)
-    matches = _league_matches(supabase, club_id=str(club_id), league_name=clean_league)
+    unified = uses_overall(detail["league"])
+    if unified:
+        from jupr_app.services.public_league_results_service import _league_matches as season_games
+        matches = season_games(supabase, club_id=str(club_id), league_name=clean_league, unified=True)
+    else:
+        matches = _league_matches(supabase, club_id=str(club_id), league_name=clean_league)
     available_weeks = sorted({int(row["week_num"]) for row in matches if row.get("week_num") is not None})
     requested_week = int(week_num) if week_num is not None else None
     if requested_week is not None and requested_week not in available_weeks:
@@ -404,7 +411,15 @@ def build_admin_league_printout(
     }
     weekly_rows: list[dict[str, Any]] = []
     replayed_match_count = 0
-    if selected_week is not None:
+    if unified and selected_week is not None:
+        week = league_records([g for g in matches if g.get("week_num") == selected_week])
+        weekly_rows = [{
+            "player_id": pid, "player_name": players.get(pid, f"Player {pid}"),
+            "wins": row["wins"], "losses": row["losses"], "games": row["matches_played"],
+            "win_pct": 100 * row["wins"] / row["matches_played"],
+            "rating_delta_jupr": row["rating_gain_jupr"],
+        } for pid, row in week.items()]
+    elif selected_week is not None:
         weekly_rows, replayed_match_count = _weekly_player_rows(
             matches,
             selected_week=int(selected_week),
@@ -414,7 +429,7 @@ def build_admin_league_printout(
         )
 
     rating_leaders = sorted(
-        weekly_rows,
+        [row for row in weekly_rows if row.get("rating_delta_jupr") is not None],
         key=lambda row: (
             -float(row.get("rating_delta_jupr") or 0),
             -int(row.get("games") or 0),

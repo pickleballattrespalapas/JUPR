@@ -96,7 +96,7 @@ export default async function PublicLeagueStandingsPage(props: Props) {
 <PublicLeagueNav clubSlug={params.clubSlug} leagueName={leagueName} active="overall" leagueView={leagueView} />
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "0.75rem", marginBottom: "1rem" }}>
-        <article style={cardStyle}><strong>Players with a league rating</strong><br />{ratedPlayers}</article>
+        <article style={cardStyle}><strong>{data.league?.rating_mode === "overall_stats" ? "Rated participants" : "Players with a league rating"}</strong><br />{ratedPlayers}</article>
         <article style={cardStyle}><strong>Players</strong><br />{data.standings.length}</article>
         <article style={cardStyle}><strong>Minimum games</strong><br />{data.league?.min_games ?? 0}</article>
         <article style={cardStyle}><strong>Weeks with results</strong><br />{resultWeeks}</article>
@@ -123,7 +123,7 @@ export default async function PublicLeagueStandingsPage(props: Props) {
         <p style={{ color: "#64748b" }}>
           All league players are listed below. Choose how you&apos;d like to sort them.
         </p>
-        <LeaguePlayerRoster standings={data.standings} clubSlug={params.clubSlug} />
+        <LeaguePlayerRoster league={data.league} standings={data.standings} clubSlug={params.clubSlug} />
       </section>
 
       <section style={{ marginTop: "1.25rem" }}>

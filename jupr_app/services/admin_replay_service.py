@@ -40,7 +40,7 @@ def _fetch_league_metadata(supabase: Any, *, club_id: str) -> tuple[pd.DataFrame
     try:
         rows = _safe_rows(
             supabase.table("leagues_metadata")
-            .select("league_name,k_factor,is_active,status,match_format")
+            .select("league_name,k_factor,is_active,status,match_format,rules_config")
             .eq("club_id", str(club_id))
             .execute()
         )
@@ -188,6 +188,8 @@ def run_admin_replay_history(
         raise ValueError("Type REPLAY to confirm replay.")
     target = _clean_text(target_reset or FULL_RESET_LABEL, limit=160) or FULL_RESET_LABEL
     df_meta, warnings = _fetch_league_metadata(supabase, club_id=str(club_id))
+    if warnings:
+        raise RuntimeError("Cannot replay without the saved league rating policies.")
     before_json = {"target_reset": target, "source_client": "fastapi/nextjs", "source_page": source}
     tracked = run_replay_with_job_tracking(
         supabase=supabase,

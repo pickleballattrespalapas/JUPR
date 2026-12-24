@@ -200,6 +200,7 @@ export default function LeagueRosterPanel({ apiBase, clubId, status, initialLeag
     action === "activate" ? !row.in_league && hasUsableOverallRating(row) : row.in_league;
   const visibleSelectable = visibleRows.filter(rowSelectable).map((row) => row.player_id);
   const allVisibleSelected = Boolean(visibleSelectable.length && visibleSelectable.every((id) => selectedIds.includes(id)));
+  const unified = detail?.league.rules_config?.rating_mode === "overall_stats";
   const rosterMutable = detail?.capabilities?.roster_mutable !== false;
 
   if (!status.enabled) {
@@ -234,7 +235,7 @@ export default function LeagueRosterPanel({ apiBase, clubId, status, initialLeag
             {rosterMutable ? <label><strong>Action</strong><br /><select value={action} onChange={(event) => resetOperation(event.target.value as "activate" | "deactivate")} style={inputStyle}><option value="activate">Add players</option><option value="deactivate">Remove players</option></select></label> : null}
           </div>
 
-          {rosterMutable && action === "activate" ? <p style={{ color: "#475569" }}><strong>League starting rating:</strong> each selected player starts this league from their current Overall JUPR. Players without an overall rating cannot be selected; enter their reviewed rating in Player Editor first.</p> : null}
+          {unified ? <p>Players use their overall doubles rating. Only this league’s games count toward standings.</p> : rosterMutable && action === "activate" ? <p style={{ color: "#475569" }}><strong>League starting rating:</strong> each selected player starts this league from their current Overall JUPR. Players without an overall rating cannot be selected; enter their reviewed rating in Player Editor first.</p> : null}
 
           {rosterMutable ? <p style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <button type="button" onClick={() => setSelectedIds(allVisibleSelected ? selectedIds.filter((id) => !visibleSelectable.includes(id)) : Array.from(new Set([...selectedIds, ...visibleSelectable])))} disabled={!visibleSelectable.length || !rosterMutable} style={ghostButtonStyle}>{allVisibleSelected ? "Clear visible" : "Select visible"}</button>
@@ -243,10 +244,10 @@ export default function LeagueRosterPanel({ apiBase, clubId, status, initialLeag
 
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "650px" }}>
-              <thead><tr>{rosterMutable ? <th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Select</th> : null}<th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Player</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Membership</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Overall / league JUPR</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Record</th></tr></thead>
+              <thead><tr>{rosterMutable ? <th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Select</th> : null}<th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Player</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Membership</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>{unified ? "Overall rating" : "Overall / league JUPR"}</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Record</th></tr></thead>
               <tbody>{visibleRows.map((row: AdminLeagueManagerRosterRow) => {
                 const selected = selectedIds.includes(row.player_id);
-                return <tr key={row.player_id}>{rosterMutable ? <td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}><input aria-label={`Select ${row.player_name}`} type="checkbox" checked={selected} disabled={!rowSelectable(row)} onChange={(event) => { setSelectedIds((current) => event.target.checked ? [...current, row.player_id] : current.filter((id) => id !== row.player_id)); setIdempotencyKey(operationKey()); }} /></td> : null}<td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.player_name}<br /><small>#{row.player_id}{row.player_active === false ? " · hidden from leaderboards" : !hasUsableOverallRating(row) ? " · set Overall JUPR first" : ""}</small></td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.in_league ? "In league" : "Not in league"}</td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.overall_rating_jupr == null ? "—" : Number(row.overall_rating_jupr).toFixed(2)} / {row.rating_jupr == null ? "—" : Number(row.rating_jupr).toFixed(2)}</td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.wins ?? 0}-{row.losses ?? 0}</td></tr>;
+                return <tr key={row.player_id}>{rosterMutable ? <td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}><input aria-label={`Select ${row.player_name}`} type="checkbox" checked={selected} disabled={!rowSelectable(row)} onChange={(event) => { setSelectedIds((current) => event.target.checked ? [...current, row.player_id] : current.filter((id) => id !== row.player_id)); setIdempotencyKey(operationKey()); }} /></td> : null}<td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.player_name}<br /><small>#{row.player_id}{row.player_active === false ? " · hidden from leaderboards" : !hasUsableOverallRating(row) ? " · set Overall JUPR first" : ""}</small></td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.in_league ? "In league" : "Not in league"}</td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.overall_rating_jupr == null ? "—" : Number(row.overall_rating_jupr).toFixed(2)}{!unified && <> / {row.rating_jupr == null ? "—" : Number(row.rating_jupr).toFixed(2)}</>}</td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.wins ?? 0}-{row.losses ?? 0}</td></tr>;
               })}</tbody>
             </table>
           </div>
@@ -255,7 +256,7 @@ export default function LeagueRosterPanel({ apiBase, clubId, status, initialLeag
             <ConfirmAction
               triggerLabel={busy ? "Saving…" : action === "activate" ? (selectedIds.length === 1 ? "Add Player" : "Add Players") : (selectedIds.length === 1 ? "Remove Player" : "Remove Players")}
               title={`${action === "activate" ? "Add" : "Remove"} ${selectedIds.length === 1 ? "this player" : "these players"}?`}
-              description={action === "activate" ? `Add ${selectedIds.length} selected player${selectedIds.length === 1 ? "" : "s"} and start each league rating from that player's current Overall JUPR.` : `Apply this single atomic roster change to ${selectedIds.length} selected player${selectedIds.length === 1 ? "" : "s"}.`}
+              description={action === "activate" && !unified ? `Add ${selectedIds.length} selected player${selectedIds.length === 1 ? "" : "s"} and start each league rating from that player's current Overall JUPR.` : `Apply this single atomic roster change to ${selectedIds.length} selected player${selectedIds.length === 1 ? "" : "s"}.`}
               confirmLabel={action === "activate" ? "Yes, add players" : "Yes, remove players"}
               confirmationText="SAVE LEAGUE ROSTER BATCH"
               tone={action === "deactivate" ? "danger" : "default"}

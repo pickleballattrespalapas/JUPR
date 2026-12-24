@@ -132,7 +132,7 @@ export default function LeaguePrintoutPanel({ apiBase, clubId, status, initialLe
       {printout && hasPrintableData ? (
         <section data-print-surface="league-night">
           <h1 style={{ marginBottom: "0.25rem" }}>{printout.detail.league.league_name} league night printout</h1>
-          <p style={{ color: "#475569" }}>Status: {printout.detail.league.status} · {printout.selected_week ? `Week ${printout.selected_week}` : "No scored week"} · K-factor: {printout.detail.league.k_factor ?? "—"} · Min games: {printout.detail.league.min_games ?? "—"}</p>
+          <p style={{ color: "#475569" }}>Status: {printout.detail.league.status} · {printout.selected_week ? `Week ${printout.selected_week}` : "No scored week"} · {printout.detail.league.rules_config?.rating_mode === "overall_stats" ? "Overall doubles rating" : `K-factor: ${printout.detail.league.k_factor ?? "—"}`} · Min games: {printout.detail.league.min_games ?? "—"}</p>
           {printout.warnings.length ? <ul className="no-print" style={{ color: "#92400e" }}>{printout.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul> : null}
 
           {printout.printable_sections.schedule ? <article className="print-section" style={cardStyle}>
@@ -155,7 +155,7 @@ export default function LeaguePrintoutPanel({ apiBase, clubId, status, initialLe
 
           {printout.printable_sections.standings ? <article className="print-section" style={{ ...cardStyle, marginTop: "1rem" }}>
             <h2 style={{ marginTop: 0 }}>Standings</h2>
-              <table style={{ width: "100%", borderCollapse: "collapse" }}><thead><tr><th align="left">Rank</th><th align="left">Player</th><th align="right">JUPR</th><th align="right">Record</th><th align="right">Matches</th></tr></thead><tbody>{printout.detail.standings.map((row) => <tr key={row.player_id}><td>{row.rank}</td><td>{row.player_name}</td><td align="right">{ratingLabel(row.rating_jupr)}</td><td align="right">{row.wins ?? 0}-{row.losses ?? 0}</td><td align="right">{row.matches_played ?? 0}</td></tr>)}</tbody></table>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}><thead><tr><th align="left">Rank</th><th align="left">Player</th><th align="right">JUPR</th><th align="right">Record</th><th align="right">Matches</th></tr></thead><tbody>{printout.detail.standings.map((row) => <tr key={row.player_id}><td>{row.rank ?? "—"}</td><td>{row.player_name}</td><td align="right">{ratingLabel(row.rating_jupr)}</td><td align="right">{row.wins ?? 0}-{row.losses ?? 0}</td><td align="right">{row.matches_played ?? 0}</td></tr>)}</tbody></table>
           </article> : null}
 
           {printout.printable_sections.team_standings ? <article className="print-section" style={{ ...cardStyle, marginTop: "1rem" }}>

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import uses_overall
+
 from jupr_app.domain.gamification.badge_policy import badges_enabled
 
 from datetime import datetime, timezone
@@ -260,6 +262,10 @@ def process_matches(
     match_payloads: list[dict[str, Any]] = []
     successful_match_dates: list[str] = []
     managed_league_names: set[str] = set()
+    stats_leagues = {
+        str(row["league_name"]).strip().casefold()
+        for _, row in df_meta.iterrows() if uses_overall(row)
+    } if df_meta is not None and not getattr(df_meta, "empty", True) else set()
 
     skipped_incomplete = 0
     skipped_empty = 0
@@ -360,7 +366,12 @@ def process_matches(
         if update_island:
             ensure_island_entry(pid, league_name)
             key = (pid, league_name)
-            island_updates[key]["r"] += float(d_isl) + bonus
+            # Keep the roster row and W/L counters for existing transactions.
+            # In unified seasons this field is only the last overall snapshot.
+            if league_name.casefold() in stats_leagues:
+                island_updates[key]["r"] = overall_updates[pid]["r"]
+            else:
+                island_updates[key]["r"] += float(d_isl) + bonus
             island_updates[key]["mp"] += 1
             if outcome is True:
                 island_updates[key]["w"] += 1
@@ -419,7 +430,7 @@ def process_matches(
         )
         di1, di2 = 0.0, 0.0
         league_k_factor: float | None = None
-        if update_island:
+        if update_island and league_name.casefold() not in stats_leagues:
             k_val = get_k(league_name)
             league_k_factor = float(k_val)
             ri1, ri2, ri3, ri4 = get_island_r(p1, league_name), get_island_r(p2, league_name), get_island_r(p3, league_name), get_island_r(p4, league_name)

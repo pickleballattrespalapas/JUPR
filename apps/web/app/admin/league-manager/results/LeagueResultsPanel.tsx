@@ -70,14 +70,14 @@ function percentage(value?: number | null): string {
     : `${Number(value).toFixed(1)}%`;
 }
 
-function StandingsTable({ rows }: { rows: LeagueResultsStanding[] }) {
+function StandingsTable({ rows, unified }: { rows: LeagueResultsStanding[]; unified: boolean }) {
   if (!rows.length) return <p style={{ color: "#64748b" }}>No standings are recorded for this league.</p>;
   return (
     <div style={{ overflowX: "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "720px" }}>
         <thead>
           <tr>
-            {["Rank", "Player", "Rating", "Matches", "Wins", "Losses", "Win %", "Rating change"].map((heading) => (
+            {["Rank", "Player", unified ? "Overall rating" : "Rating", "Matches", "Wins", "Losses", "Win %", unified ? "League gain" : "Rating change"].map((heading) => (
               <th key={heading} style={{ textAlign: "left", padding: "0.55rem", borderBottom: "1px solid #cbd5e1" }}>{heading}</th>
             ))}
           </tr>
@@ -290,7 +290,7 @@ export default function LeagueResultsPanel({
 
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>Standings</h2>
-            <StandingsTable rows={results.standings} />
+            <StandingsTable rows={results.standings} unified={results.league?.rating_mode === "overall_stats"} />
           </article>
 
           <article style={cardStyle}>

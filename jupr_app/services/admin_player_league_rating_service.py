@@ -7,6 +7,7 @@ from jupr_app.domain.admin_activity_log import build_activity_payload, write_adm
 from jupr_app.services.admin_player_editor_service import (
     PlayerEditorConflictError,
     _fetch_league_ratings,
+    _overall_seasons,
     _jupr_to_elo,
     _league_rating_payload,
     _mark_recovery_required,
@@ -103,6 +104,8 @@ def update_admin_player_editor_league_rating(
     )
     if before is None:
         raise ValueError("league rating not found")
+    if before["league_name"] in _overall_seasons(supabase, str(club_id)):
+        raise ValueError("This season uses the overall doubles rating. Edit the club player instead.")
     before_public = _league_rating_payload(before)
     if str(expected_state_fingerprint or "").strip().lower() != str(before_public.get("state_fingerprint") or ""):
         raise PlayerEditorConflictError(

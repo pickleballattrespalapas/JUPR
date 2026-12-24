@@ -285,7 +285,7 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
             </p>
           </article>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "0.75rem" }}>
-            <article style={cardStyle}><strong>League positions</strong><p style={{ color: "#475569" }}>Award standings, league rating, record, and qualification status for each league.</p><Link href={pageHref({ clubSlug, playerId, section: "positions" })}>Open league positions</Link></article>
+            <article style={cardStyle}><strong>League positions</strong><p style={{ color: "#475569" }}>See each league record, award race and qualification status.</p><Link href={pageHref({ clubSlug, playerId, section: "positions" })}>Open league positions</Link></article>
             <article style={cardStyle}><strong>Trophy case</strong><p style={{ color: "#475569" }}>Top-three tournament podiums and end-of-league awards.</p><Link href={pageHref({ clubSlug, playerId, section: "trophies" })}>Open trophy case</Link></article>
           </div>
         </section>
@@ -295,7 +295,7 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
         <section id="positions" data-testid="player-league-positions" style={{ display: "grid", gap: "1rem", marginBottom: "1rem" }}>
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>League positions</h2>
-            <p style={{ color: "#475569", marginBottom: 0 }}>See this player&apos;s league rating, record, award standing, and eligibility.</p>
+            <p style={{ color: "#475569", marginBottom: 0 }}>Review this player&apos;s record, rating changes and eligibility in each league.</p>
           </article>
           {leaguePositions.length === 0 ? <article style={cardStyle}>No league positions yet.</article> : leaguePositions.map((position) => {
             const summary = position.result?.player_summary;
@@ -308,7 +308,9 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
                 <h3 style={{ marginTop: 0 }}>{position.leagueName}</h3>
                 {position.error || !summary ? <p style={{ color: "#92400e" }}>We can’t show this player’s league position right now.</p> : <>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: "0.65rem", marginBottom: "0.85rem" }}>
-                    <div><strong>League rating</strong><br />{ratingLabel(summary.rating_jupr, "Not rated")}</div>
+                    <div>{position.result?.league?.rating_mode === "overall_stats"
+                      ? <><strong>League gain</strong><br />{signedRating(summary.rating_delta_jupr)}</>
+                      : <><strong>League rating</strong><br />{ratingLabel(summary.rating_jupr, "Not rated")}</>}</div>
                     <div><strong>Record</strong><br />{summary.wins ?? 0}-{summary.losses ?? 0}</div>
                     <div><strong>Qualification</strong><br />{eligible ? `Eligible (${gameLabel(games)})` : `${gameLabel(needed)} needed`}</div>
                   </div>
@@ -346,10 +348,10 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
           </article>
 
           <article style={cardStyle}>
-            <h2 style={{ marginTop: 0 }}>League rating breakdown</h2>
-            {leagueRatings.length === 0 ? <p style={{ color: "#475569" }}>No league-specific ratings yet.</p> : (
+            <h2 style={{ marginTop: 0 }}>{leagueRatings.some(row => row.rating_mode === "overall_stats") ? "League records" : "League rating breakdown"}</h2>
+            {leagueRatings.length === 0 ? <p style={{ color: "#475569" }}>No league results yet.</p> : (
               <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", minWidth: "700px" }}><thead><tr><th style={thStyle}>League</th><th style={thStyle}>JUPR</th><th style={thStyle}>Gain</th><th style={thStyle}>Matches</th><th style={thStyle}>Record</th><th style={thStyle}>Status</th></tr></thead><tbody>
-                {leagueRatings.map((row, index) => <tr key={`${row.league_name ?? "league"}-${index}`}><td style={tdStyle}>{row.league_name ?? "Overall"}</td><td style={tdStyle}>{ratingLabel(row.rating_jupr, "Not rated")}</td><td style={tdStyle}>{signedRating(row.rating_gain_jupr)}</td><td style={tdStyle}>{row.matches_played ?? 0}</td><td style={tdStyle}>{row.wins ?? 0}-{row.losses ?? 0}</td><td style={tdStyle}>{row.is_active === false ? "Inactive" : "Active"}</td></tr>)}
+                {leagueRatings.map((row, index) => <tr key={`${row.league_name ?? "league"}-${index}`}><td style={tdStyle}>{row.league_name ?? "Overall"}{row.rating_mode === "overall_stats" && <small style={{display:"block"}}>Overall doubles · gain from league games</small>}</td><td style={tdStyle}>{ratingLabel(row.rating_jupr, "Not rated")}</td><td style={tdStyle}>{signedRating(row.rating_gain_jupr)}</td><td style={tdStyle}>{row.matches_played ?? 0}</td><td style={tdStyle}>{row.wins ?? 0}-{row.losses ?? 0}</td><td style={tdStyle}>{row.is_active === false ? "Inactive" : "Active"}</td></tr>)}
               </tbody></table></div>
             )}
           </article>

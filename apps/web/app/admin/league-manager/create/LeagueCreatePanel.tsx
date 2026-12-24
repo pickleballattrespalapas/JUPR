@@ -234,7 +234,7 @@ export default function LeagueCreatePanel({ apiBase, clubId, status }: Props) {
           </select>
         </label>
         <label><strong>Minimum games</strong><br /><input type="number" value={minGames} onChange={(event) => setMinGames(event.target.value)} min={0} max={1000} style={inputStyle} /></label>
-        <label><strong>K-factor</strong><br /><input type="number" value={kFactor} onChange={(event) => setKFactor(event.target.value)} min={1} max={128} style={inputStyle} /></label>
+        {createMatchFormat === "doubles" ? <div><strong>Overall doubles rating</strong><br />Only games in this league count toward its record, gain and awards.</div> : <label><strong>K-factor</strong><br /><input type="number" value={kFactor} onChange={(event) => setKFactor(event.target.value)} min={1} max={128} style={inputStyle} /></label>}
       </div>
       <label><strong>Description</strong><br /><textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={4} style={inputStyle} /></label>
       <p style={{ color: "#475569" }}>Season format determines competition flow; match modality determines singles, doubles, or team scoring. Detailed match-series and court rules are completed in the league setup wizard after this draft is created.</p>

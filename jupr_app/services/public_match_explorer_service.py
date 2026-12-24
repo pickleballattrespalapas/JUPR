@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from jupr_app.domain.league_scoring import uses_overall
+
 from typing import Any
 
 from jupr_app.domain.constants import DEFAULT_K_FACTOR
@@ -12,7 +14,7 @@ from jupr_app.services.public_league_visibility import (
 from jupr_app.services.public_player_service import get_public_players
 
 LEAGUE_RATING_SELECT = "player_id,league_name,rating,is_active,matches_played,wins,losses"
-LEAGUE_META_SELECT = "league_name,is_active,status,k_factor"
+LEAGUE_META_SELECT = "league_name,is_active,status,k_factor,match_format,rules_config"
 
 
 def _safe_rows(resp: Any) -> list[dict[str, Any]]:
@@ -69,7 +71,7 @@ def get_public_match_explorer_contexts(supabase: Any, *, club_id: str) -> list[s
 
     for row in rows:
         league_name = _active_league_name(row)
-        if league_name:
+        if league_name and not uses_overall(row):
             contexts.add(league_name)
 
     return ["OVERALL"] + sorted(name for name in contexts if name != "OVERALL")

@@ -182,7 +182,7 @@ export default async function PublicLeagueHomePage(props: Props) {
           }}
         >
           <div>
-            <strong>Players with a league rating</strong>
+            <strong>{data.league?.rating_mode === "overall_stats" ? "Rated participants" : "Players with a league rating"}</strong>
             <br />
             {standings.filter((row) => row.rating_jupr != null).length}
           </div>
