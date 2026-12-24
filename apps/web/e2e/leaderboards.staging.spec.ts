@@ -64,24 +64,35 @@ test("search and pagination preserve rank and the league picker is reachable", a
   }
 });
 
-test("choosing a statistic changes the podium for the entire field", async ({ page }) => {
+test("category ranks match the podium across pages and player summaries", async ({ page }) => {
   await page.goto(`${url}?status=all&per_page=1`, { waitUntil: "domcontentloaded" });
   const controls = page.getByRole("navigation", { name: "Sort standings" });
   const podium = page.getByTestId("leaderboard-podium");
-  for (const [label, stat] of [["Games", "matches"], ["Win %", "win_pct"], ["Gain", "gain"], ["Wins", "wins"]]) {
+  const row = page.getByTestId("leaderboard-row").first();
+  for (const [label, stat] of [["Games", "matches"], ["Win %", "win_pct"], ["Gain", "gain"], ["Wins", "wins"], ["Rating", "rating"]]) {
     const link = controls.getByRole("link", { name: label, exact: true });
     if (!await link.count()) continue;
     await link.click();
     await expect(link).toHaveAttribute("aria-current", "page");
     await expect(podium).toHaveAttribute("data-stat", stat);
-    const first = (await page.getByTestId("leaderboard-row").locator("strong").first().innerText()).trim();
+    await expect(row.locator("td").first()).toHaveText("#1");
+    const first = (await row.locator("strong").first().innerText()).trim();
     await expect(podium).toContainText(first);
     await page.getByTestId("leaderboard-pagination").getByRole("link", { name: "Next" }).click();
     await expect(page).toHaveURL(/page=2(?:&|#|$)/);
     await expect(podium).toContainText(first);
+    const secondPlace = await podium.locator('[data-place="1"] a').count() > 1 ? "#1" : "#2";
+    await expect(row.locator("td").first()).toHaveText(secondPlace);
+    await row.getByRole("link", { name: /^Show standing for / }).click();
+    const summary = page.getByTestId("leaderboard-player-snapshot");
+    await expect(summary.locator("dt").first()).toHaveText(`${label} rank`);
+    await expect(summary.locator("dd").first()).toHaveText(secondPlace);
+    await summary.getByRole("link", { name: "Clear", exact: true }).click();
+    await expect(summary).toHaveCount(0);
   }
   await controls.getByRole("link", { name: "Name", exact: true }).click();
   await expect(podium).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Rank" })).toHaveCount(0);
 });
 
 test("leaderboard has explicit filtered-empty and API-error states", async ({ page }) => {

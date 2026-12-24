@@ -144,7 +144,8 @@ global.fetch = async (url, options = {}) => {
   assert.deepEqual(titles, ["Stu", "Overall standings", "Highlights", "Most improved", "Most games played", "Best win %", "Most wins", "Best close-game record", "Best partnership", "Biggest upset"]);
   assert.doesNotMatch(markup, /data-testid="leaderboard-summary"/);
   assert.match(markup, /Sep 15, 2026 onward/);
-  assert.match(markup, /Ratings and ranks show current standing/);
+  assert.match(markup, /Records and gain cover this period. Ratings are current/);
+  assert.match(markup, /aria-current="page">Standings/);
   assert.match(markup, /at least 10 recorded games/);
   assert.match(markup, /Minimum 6 close games/);
   assert.match(markup, /Minimum 8 games together/);
@@ -184,10 +185,10 @@ global.fetch = async (url, options = {}) => {
   data.filters.search = "";
   data.leaderboard = [row];
   data.snapshot = row;
-  delete data.movement;
-  const coLeaders = [{ ...selected, win_pct: 75, stat_place: 1 }, { ...row, win_pct: 75, stat_place: 1 },
+  const coLeaders = [{ ...selected, win_pct: 75, stat_place: 1, board_position: 1, gap_jupr: 0.125 }, { ...row, win_pct: 75, stat_place: 1 },
     { ...row, player_id: 3, player_name: "Zoe", win_pct: 50, rank: 11, stat_place: 3 }];
   data.podium = coLeaders;
+  data.leaderboard = coLeaders;
   data.snapshot = coLeaders[0];
   data.filters.sort = "win_pct";
   markup = await render({ sort: "win_pct", player: "2", season: seasonId });
@@ -197,20 +198,46 @@ global.fetch = async (url, options = {}) => {
   assert.match(featured, /Tied #1[\s\S]*Lina[\s\S]*Stu[\s\S]*75\.0%/);
   assert.match(featured, /#3[\s\S]*Zoe[\s\S]*50\.0%/);
   assert.doesNotMatch(featured, /#2|4\.200|Down 2 places/);
-  assert.match(markup, /Win % place<\/dt><dd>#1/);
-  assert.match(markup, /Rank<\/dt><dd>#52/);
-  assert.match(markup, /sort=win_pct[^"]*page=2#standing-2/);
+  const ranks = html => [...html.matchAll(/data-testid="leaderboard-row"[^>]*><td[^>]*>(#[0-9]+|—)<\/td>/g)].map(match => match[1]);
+  assert.deepEqual(ranks(markup), ["#1", "#1", "#3"]);
+  assert.match(markup, /Win % rank<\/dt><dd>#1/);
+  assert.doesNotMatch(markup, /#52|Rank in the table|Down 2 places|Places gained|Gap to #|>Gap<|Top rated|Win % #1/);
+  assert.match(markup, /href="#standing-2">Jump to row/);
   assert.match(markup, /aria-sort="descending">Win %/);
   for (const [key, field, value] of [
     ["matches", "match_counts", "12 games"], ["wins", "records", "8 wins"], ["gain", "rating_changes", "+0.050"],
     ["rating", "ratings", "4.200"], ["win_pct", "win_percentage", "75.0%"],
   ]) {
     data.filters.sort = key;
-    featured = podiumPart(await render({ sort: key }));
+    const sorted = await render({ sort: key });
+    featured = podiumPart(sorted);
+    assert.deepEqual(ranks(sorted), ["#1", "#1", "#3"], key);
     assert.ok(featured.includes(value), key);
     assert.ok(featured.includes(`data-stat="${key}"`));
-    assert.equal(podiumPart(await render({ sort: key }, { [field]: false })), "", `${field} hides its podium`);
+    const hidden = await render({ sort: key }, { [field]: false });
+    assert.equal(podiumPart(hidden), "", `${field} hides its podium`);
+    assert.deepEqual(ranks(hidden), [], `${field} hides its placements`);
   }
+  const wins = [22, 14, 13, 13, 11].map((wins, i) => ({
+    ...row, player_id: i + 1, player_name: `Player ${i + 1}`, rank: [3, 9, 1, 2, 6][i], wins,
+    stat_place: [1, 2, 3, 3, 5][i], board_position: i + 1, rank_delta: 4,
+  }));
+  data.filters.sort = "wins";
+  data.leaderboard = wins;
+  data.snapshot = wins[3];
+  data.podium = wins.slice(0, 4);
+  markup = await render({ sort: "wins" });
+  assert.deepEqual(ranks(markup), ["#1", "#2", "#3", "#3", "#5"]);
+  assert.match(markup, /Wins rank<\/dt><dd>#3/);
+  assert.doesNotMatch(markup, /Wins #|Up 4 places|>Gap</);
+  data.filters.search = "Player 4";
+  data.leaderboard = [wins[3]];
+  markup = await render({ sort: "wins", q: "Player 4", per_page: "3" });
+  assert.deepEqual(ranks(markup), ["#3"]);
+  assert.match(markup, /sort=wins[^"]*page=2&amp;per_page=3#standing-4/);
+  data.filters.search = "";
+  data.filters.sort = "win_pct";
+  delete data.movement;
   data.podium = Array.from({ length: 6 }, (_, i) => ({ ...row, player_id: i + 1, player_name: `Player ${i + 1}`, stat_place: 1 }));
   data.podium_count = 7;
   data.podium_ties = [{ player_id: 7, player_name: "Seventh" }];
@@ -220,10 +247,17 @@ global.fetch = async (url, options = {}) => {
   delete data.podium_count;
   delete data.podium_ties;
   data.filters.sort = "name";
-  assert.equal(podiumPart(await render({ sort: "name" })), "");
+  markup = await render({ sort: "name" });
+  assert.equal(podiumPart(markup), "");
+  assert.doesNotMatch(markup, />Rank<|>Gap<|Up 4 places/);
   data.filters.sort = "matches";
+  data.leaderboard = [row];
+  data.snapshot = row;
   data.podium = [row];
-  assert.equal(podiumPart(await render({ sort: "matches" })), "", "An old cached rating podium cannot fill in for Games");
+  markup = await render({ sort: "matches" });
+  assert.equal(podiumPart(markup), "", "An old cached rating podium cannot fill in for Games");
+  assert.deepEqual(ranks(markup), ["—"], "An unavailable category place never falls back to rating rank");
+  assert.match(markup, /Games rank<\/dt><dd>—/);
   data.filters.sort = "rank";
   data.snapshot = row;
   delete data.podium;

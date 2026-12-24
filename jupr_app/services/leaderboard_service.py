@@ -778,17 +778,26 @@ _SORT_METRICS = {
 }
 
 
+def _stat_value(row: dict[str, Any], sort: str) -> float | None:
+    if sort != "rating" and not row["matches_played"]:
+        return None
+    value = row.get(_SORT_METRICS[sort])
+    # Ignore floating point subtraction noise when two gains are equal.
+    return round(value, 10) if sort == "gain" and value is not None else value
+
+
 def _sort_rows(rows: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
     if sort == "name":
         return sorted(rows, key=lambda row: (row["player_name"].casefold(), row["rank"]))
-    metric = _SORT_METRICS.get(sort)
-    if metric is None:
+    if sort not in _SORT_METRICS:
         return sorted(rows, key=lambda row: row["rank"])
     # Keep the standings rank as a stable secondary order, never a tiebreaker
     # for placements. Missing results must sort below even negative gains.
-    return sorted(rows, key=lambda row: (
-        -row[metric] if row.get(metric) is not None else float("inf"), row["rank"],
-    ))
+    def key(row: dict[str, Any]) -> tuple[float, int]:
+        value = _stat_value(row, sort)
+        return (-value if value is not None else float("inf"), row["rank"])
+
+    return sorted(rows, key=key)
 
 
 def _stat_podium(ordered: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
@@ -798,17 +807,13 @@ def _stat_podium(ordered: list[dict[str, Any]], sort: str) -> list[dict[str, Any
     if sort == "rank":
         return [row for row in ordered if row.get("rank") and row["rank"] <= 3]
 
-    metric = _SORT_METRICS[sort]
     leaders = []
     position = place = 0
     previous = None
     for row in ordered:
-        value = row.get(metric)
-        if value is None or (sort != "rating" and not row["matches_played"]):
+        value = _stat_value(row, sort)
+        if value is None:
             continue
-        # Ignore floating point subtraction noise when two gains are equal.
-        if sort == "gain":
-            value = round(value, 10)
         position += 1
         if value != previous:
             place = position
@@ -1111,7 +1116,12 @@ def build_public_leaderboard(
                    for row in ranked[:MAX_PLAYER_SUGGESTIONS]]
     if snapshot is not None:
         # Physical position, not competition rank, finds the correct page in a tie.
-        board = ordered if any(row is snapshot for row in ranked) else all_ranked
+        board = ordered
+        if not any(row is snapshot for row in ranked):
+            # A share link can pin a player outside the activity filter. The
+            # jump opens All players with the same sort, so use its places.
+            board = _sort_rows(all_ranked, clean_sort)
+            _stat_podium(board, clean_sort)
         position = next((i for i, row in enumerate(board, 1) if row is snapshot), None)
         snapshot = {**snapshot, "board_position": position}
     for row in [*page_rows, *([snapshot] if snapshot else [])]:
