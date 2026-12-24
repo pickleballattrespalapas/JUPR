@@ -141,7 +141,7 @@ global.fetch = async (url, options = {}) => {
   let markup = await render({ season: seasonId });
   assert.equal(requests.at(-1).options.season, seasonId);
   const titles = [...markup.matchAll(/<h2[^>]*>(?:<a[^>]*>)?([^<]+)(?:<\/a>)?<\/h2>/g)].map(match => match[1]);
-  assert.deepEqual(titles, ["Stu", "Most improved", "Most games played", "Best win %", "Most wins", "Best close-game record", "Best partnership", "Biggest upset"]);
+  assert.deepEqual(titles, ["Stu", "Overall standings", "Highlights", "Most improved", "Most games played", "Best win %", "Most wins", "Best close-game record", "Best partnership", "Biggest upset"]);
   assert.doesNotMatch(markup, /data-testid="leaderboard-summary"/);
   assert.match(markup, /Sep 15, 2026 onward/);
   assert.match(markup, /Ratings and ranks show current standing/);
@@ -160,11 +160,38 @@ global.fetch = async (url, options = {}) => {
   assert.match(markup, /<h2[^>]*><a[^>]*>Most improved/);
   assert.doesNotMatch(markup, /<th\b[^>]*>(Games|W-L)<\/th>/, "Stats controls still hide table columns");
 
+  const selected = { ...row, player_id: 2, player_name: "Lina", rank: 52, board_position: 53,
+    rank_delta: -2, rating_trend_jupr: [4.15, 4.25, 4.2] };
+  data.snapshot = selected;
+  data.podium = [row];
+  data.movement = { basis: "day", date: "2026-10-21" };
+  markup = await render({ season: seasonId, player: "2" });
+  assert.match(markup, /data-testid="leaderboard-podium"/);
+  assert.match(markup, /id="leaderboard-player-2"/);
+  assert.match(markup, /Down 2 places/);
+  assert.match(markup, /\+0\.050/);
+  assert.match(markup, /4\.150 → 4\.250 → 4\.200/);
+  assert.match(markup, /Oct 21, 2026/);
+  assert.match(markup, /page=2#standing-2/);
+  assert.match(markup, /data-testid="leaderboard-trend"/);
+  assert.doesNotMatch(await render({}, { rating_changes: false }), /Down 2 places|leaderboard-trend|post-game ratings/);
+  assert.doesNotMatch(await render({}, { ratings: false }), /leaderboard-trend|post-game ratings/);
+  data.leaderboard = [selected];
+  data.filters.search = "Lina";
+  markup = await render({ q: "Lina" });
+  assert.match(markup, /data-selected="true"/);
+  assert.doesNotMatch(markup, /leaderboard-podium/);
+  data.filters.search = "";
+  data.leaderboard = [row];
+  data.snapshot = row;
+  delete data.podium;
+  delete data.movement;
+
   const savedCards = [...data.leaderboard_settings.cards];
   data.leaderboard_settings.cards = ["most_improved", "most_wins", "average_margin", "biggest_upset"];
   markup = await render({ season: seasonId }, { rating_changes: false });
   assert.deepEqual([...markup.matchAll(/<h2[^>]*>(?:<a[^>]*>)?([^<]+)(?:<\/a>)?<\/h2>/g)].map(match => match[1]),
-    ["Stu", "Most improved", "Most wins", "Best average margin", "Biggest upset"],
+    ["Stu", "Overall standings", "Highlights", "Most improved", "Most wins", "Best average margin", "Biggest upset"],
     "All four selected cards appear even when rating gains are hidden elsewhere");
   assert.doesNotMatch(markup, /<th\b[^>]*>(Gain|Gap)<\/th>/, "Showing Most improved does not enable Gain or Gap columns");
   data.leaderboard_settings.cards = savedCards;
@@ -253,6 +280,7 @@ global.fetch = async (url, options = {}) => {
     }
   }
 
+  data.first_active_league = "Winter";
   data.filters.league_view = "past";
   data.filters.status = "all";
   for (const status of [undefined, "active", "inactive", "all"]) {
@@ -262,6 +290,7 @@ global.fetch = async (url, options = {}) => {
     assert.doesNotMatch(markup, /data-testid="leaderboard-status-(?:active|inactive|all)"/, "Current activity cannot hide past participants");
     assert.match(markup, /name="status" value="all"/, "Historical searches retain all participants");
     const activeLink = markup.match(/href="([^"]+)"[^>]*>Active leagues<\/a>/)[1];
+    assert.match(activeLink, /league=Winter/);
     assert.doesNotMatch(activeLink, /(?:status|league_view)=/, "Returning to active leagues restores its active-player default");
   }
   data.filters.league_view = "active";

@@ -1,68 +1,72 @@
-import { openPublicControls } from "./support/publicControls";
 import { expect, test } from "@playwright/test";
 import { bootstrapStagingContext, clubSlug, expectedApiOrigin } from "./support/staging";
+
+const url = `/clubs/${clubSlug}/leaderboards`;
 
 test.beforeEach(async ({ context }) => {
   await bootstrapStagingContext(context);
 });
 
-test("leaderboards default to active overall standings with parity fields and stable snapshots", async ({ page }) => {
-  await page.goto(`/clubs/${clubSlug}/leaderboards`, { waitUntil: "domcontentloaded" });
-
+test("the active default, podium and highlighted standing follow the selected population", async ({ page }) => {
+  await page.goto(url, { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("leaderboard-status-active")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("leaderboard-scope-overall")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("columnheader", { name: "Gain" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Gap" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Qualification" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Badges" })).toHaveCount(0);
-  const leaderboard = await page.request.get(`${expectedApiOrigin}/clubs/${clubSlug}/leaderboards`);
-  expect(leaderboard.ok(), "staging leaderboard settings should be readable").toBeTruthy();
-  const payload = await leaderboard.json();
-  await expect(page.getByTestId("leaderboard-highlight-card")).toHaveCount(payload.leaderboard_settings.cards.length);
-
   const rows = page.getByTestId("leaderboard-row");
-  expect(await rows.count(), "staging leaderboard fixture should contain active players").toBeGreaterThan(0);
   for (let index = 0; index < await rows.count(); index += 1) {
     await expect(rows.nth(index)).toHaveAttribute("data-status", "active");
   }
+  // Long-lived staging fixtures may all have aged out of Active.
+  if (!(await rows.count())) await expect(page.getByTestId("leaderboard-filter-empty-state")).toBeVisible();
+  await page.getByTestId("leaderboard-status-all").click();
+  await expect(rows.first()).toBeVisible();
+  const leaderboard = await page.request.get(`${expectedApiOrigin}${url}?status=all`);
+  expect(leaderboard.ok()).toBeTruthy();
+  const payload = await leaderboard.json();
+  const podium = page.getByTestId("leaderboard-podium");
+  await expect(podium).toBeVisible();
+  for (const leader of payload.podium) await expect(podium).toContainText(leader.player_name);
+  await expect(page.getByTestId("leaderboard-highlight-card")).toHaveCount(payload.leaderboard_settings.cards.length);
+  await expect(page.getByRole("columnheader", { name: "Badges" })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Qualification" })).toHaveCount(0);
 
-  const snapshotLink = rows.first().getByRole("link", { name: "player snapshot" });
-  const href = await snapshotLink.getAttribute("href");
-  expect(href).toContain("player=");
-  expect(href).toContain("#player-snapshot");
+  const snapshotLink = rows.first().getByRole("link", { name: /^Show standing for / });
+  await expect(snapshotLink).toHaveAttribute("href", /player=.*#player-snapshot/);
   await snapshotLink.click();
   await expect(page).toHaveURL(/player=/);
-  await expect(page.getByTestId("leaderboard-player-snapshot")).toBeVisible();
-  await expect(page.getByTestId("leaderboard-player-snapshot")).toContainText(/Rank/);
-  await expect(page.getByTestId("leaderboard-player-snapshot")).toContainText(/Gain/);
+  const snapshot = page.getByTestId("leaderboard-player-snapshot");
+  await expect(snapshot).toContainText("Rank");
+  await expect(snapshot).toContainText(payload.leaderboard[0].player_name);
+  await expect(rows.first()).toHaveAttribute("data-selected", "true");
+  await expect(snapshot.getByRole("link", { name: /Player profile/ })).toHaveAttribute("href", /\/players\//);
+  if (payload.leaderboard[0].rating_trend_jupr?.length && await snapshot.getByText("Gain").count()) {
+    await expect(snapshot.getByTestId("leaderboard-trend")).toBeVisible();
+  }
 });
 
-test("leaderboard search, league tabs, and pagination preserve deterministic links", async ({ page }) => {
-  await page.goto(`/clubs/${clubSlug}/leaderboards?per_page=1`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("leaderboard-row")).toHaveCount(1);
-  await expect(page.getByTestId("leaderboard-pagination")).toBeVisible();
-
-  const playerName = (await page.getByTestId("leaderboard-row").first().locator("td").nth(1).locator("strong").innerText()).trim();
-  await openPublicControls(page);
-  await page.getByRole("combobox", { name: "Find player" }).fill(playerName);
-  await page.getByRole("button", { name: "Search" }).click();
+test("search and pagination preserve rank and the league picker is reachable", async ({ page }) => {
+  await page.goto(`${url}?status=all&per_page=1`, { waitUntil: "domcontentloaded" });
+  const rows = page.getByTestId("leaderboard-row");
+  await expect(rows).toHaveCount(1);
+  const leader = (await rows.first().locator("strong").first().innerText()).trim();
+  await page.getByTestId("leaderboard-pagination").getByRole("link", { name: "Next" }).click();
+  await expect(page).toHaveURL(/page=2(?:&|#|$)/);
+  await expect(page.getByTestId("leaderboard-podium")).toContainText(leader);
+  await page.getByRole("combobox", { name: "Find player" }).fill(leader);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page).toHaveURL(/q=/);
-  await expect(page.getByTestId("leaderboard-player-snapshot")).toContainText(playerName);
-
-  await openPublicControls(page);
-  const scopeTabs = page.getByTestId("leaderboard-scope-tabs").getByRole("link");
-  if ((await scopeTabs.count()) > 1) {
-    await scopeTabs.nth(1).click();
+  await expect(page.getByTestId("leaderboard-player-snapshot")).toContainText(leader);
+  await expect(page.getByTestId("leaderboard-podium")).toHaveCount(0);
+  const active = page.getByTestId("leaderboard-scope-league");
+  if (await active.count()) {
+    await active.click();
     await expect(page).toHaveURL(/league=/);
-    await openPublicControls(page);
-    await expect(page.getByTestId("leaderboard-qualification-note")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Choose league" })).toBeVisible();
   }
 });
 
 test("leaderboard has explicit filtered-empty and API-error states", async ({ page }) => {
-  await page.goto(`/clubs/${clubSlug}/leaderboards?q=__jupr_no_player_7a9f31__`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${url}?status=all&q=__jupr_no_player_7a9f31__`, { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("leaderboard-filter-empty-state")).toContainText("No players match");
-
   await page.goto("/clubs/__jupr_missing_club_7a9f31__/leaderboards", { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("leaderboard-error-state")).toContainText("Leaderboards are unavailable right now");
   await expect(page.getByTestId("leaderboard-error-state")).toContainText("Please try again shortly");

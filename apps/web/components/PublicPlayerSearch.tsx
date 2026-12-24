@@ -10,9 +10,12 @@ type Props = {
   style?: CSSProperties;
   scope?: "players" | "leaderboards";
   filters?: Record<string, string>;
+  unstyled?: boolean;
+  localOptions?: PlayerSearchOption[];
+  limited?: boolean;
 };
 
-export default function PublicPlayerSearch({ clubSlug, defaultValue = "", id, style, scope = "players", filters = {} }: Props) {
+export default function PublicPlayerSearch({ clubSlug, defaultValue = "", id, style, scope = "players", filters = {}, unstyled, localOptions, limited }: Props) {
   const [query, setQuery] = useState(defaultValue);
   const [result, setResult] = useState<{ key: string; options: PlayerSearchOption[]; error?: string } | null>(null);
   const root = useRef<HTMLSpanElement>(null);
@@ -21,7 +24,7 @@ export default function PublicPlayerSearch({ clubSlug, defaultValue = "", id, st
   useEffect(() => { setQuery(defaultValue); }, [defaultValue, clubSlug, scope]);
 
   useEffect(() => {
-    if (query.trim().length < 2) return;
+    if (localOptions || query.trim().length < 2) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
@@ -43,12 +46,13 @@ export default function PublicPlayerSearch({ clubSlug, defaultValue = "", id, st
       }
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [clubSlug, scope, params, query, key]);
+  }, [clubSlug, scope, params, query, key, localOptions]);
 
   const current = result?.key === key ? result : null;
-  return <span ref={root} style={{ display: "block" }}><PlayerSearchInput id={id} name="q" type="search" aria-label="Find player" style={style}
-    value={query} onTextChange={setQuery} options={current?.options || []} error={current?.error}
-    loading={query.trim().length >= 2 && !current} onPick={option => {
+  return <span ref={root} style={{ display: "block" }}><PlayerSearchInput id={id} name="q" unstyled={unstyled} type="search" aria-label="Find player" style={style}
+    value={query} onTextChange={setQuery} options={localOptions ?? current?.options ?? []} error={current?.error}
+    emptyMessage={limited ? "Press Search to check the full standings." : undefined}
+    loading={!localOptions && query.trim().length >= 2 && !current} onPick={option => {
       if (scope === "players") window.location.assign(`/clubs/${encodeURIComponent(clubSlug)}/players/${encodeURIComponent(option.value)}`);
       else {
         const form = root.current?.closest("form");
@@ -57,7 +61,7 @@ export default function PublicPlayerSearch({ clubSlug, defaultValue = "", id, st
         const search = new URLSearchParams();
         new FormData(form).forEach((value, key) => { if (typeof value === "string") search.set(key, value); });
         search.delete("q"); search.delete("page"); search.set("player", option.value);
-        window.location.assign(`${url.pathname}?${search}`);
+        window.location.assign(`${url.pathname}?${search}#player-snapshot`);
       }
     }} /></span>;
 }

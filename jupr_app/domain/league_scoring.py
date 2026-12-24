@@ -61,6 +61,7 @@ def _snapshot(value: Any) -> float | None:
 
 def league_records(
     games: list[dict[str, Any]], *, upset_threshold_jupr: float | None = None,
+    include_trends: bool = False,
 ) -> dict[int, dict[str, Any]]:
     """Aggregate chronological eligible games. Never bridge a gap between games."""
     records: dict[int, dict[str, Any]] = {}
@@ -87,6 +88,16 @@ def league_records(
             row["points_for"] += pf
             row["point_differential"] += pf - pa
             row["end_rating"] = end
+            if include_trends:
+                # Actual Overall levels after these league games. League gain
+                # still sums only the changes earned in the games themselves.
+                trend = row.setdefault("rating_trend_jupr", [])
+                if end is None:
+                    trend.clear()
+                else:
+                    trend.append(round(end / ELO_PER_JUPR, 5))
+                    if len(trend) > 5:
+                        trend.pop(0)
             if start is None or end is None:
                 row["gain_elo"] = None
             elif row["gain_elo"] is not None:

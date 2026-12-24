@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import hashlib
 import asyncio
+import hashlib
+import math
 from threading import Event
 import logging
 import os
@@ -27,7 +28,10 @@ from jupr_app.services.direct_match_entry_service import (
     DirectMatchRecoveryRequiredError,
     submit_atomic_direct_matches,
 )
-from jupr_app.services.leaderboard_service import LeaderboardDataUnavailable, LeaderboardPeriodInvalid, LeaderboardStatInvalid, build_public_leaderboard
+from jupr_app.services.leaderboard_service import (
+    MAX_PLAYER_SUGGESTIONS, MAX_PODIUM_PLAYERS,
+    LeaderboardDataUnavailable, LeaderboardPeriodInvalid, LeaderboardStatInvalid, build_public_leaderboard,
+)
 from services.api.club_site_models import LeaderboardSettings
 from services.api.public_alias_middleware import install_public_alias_middleware
 from jupr_app.services.public_live_service import is_public_live_session_row, public_live_session_detail, public_live_sessions_from_rows
@@ -532,6 +536,15 @@ def _normalize_public_leaderboard_rows(rows: list[dict[str, Any]]) -> list[dict[
     normalized: list[dict[str, Any]] = []
     for idx, row in enumerate(rows, start=1):
         clean = {key: row.get(key) for key in PUBLIC_LEADERBOARD_ENTRY_FIELDS if key in row}
+        for key in ("rank_delta", "board_position"):
+            if type(row.get(key)) is int:
+                clean[key] = row[key]
+        if row.get("rank_debut") is True:
+            clean["rank_debut"] = True
+        trend = row.get("rating_trend_jupr")
+        if (isinstance(trend, list) and 2 <= len(trend) <= 5
+                and all(type(n) in (int, float) and 0 < n <= 20 and math.isfinite(n) for n in trend)):
+            clean["rating_trend_jupr"] = trend
         if isinstance(row.get("team_members"), list):
             clean["team_members"] = [
                 {"player_id": member["player_id"], "player_name": member["player_name"]}
@@ -602,6 +615,13 @@ def _normalize_public_leaderboard_projection(payload: dict[str, Any]) -> dict[st
     settings = LeaderboardSettings.model_validate(payload.get("leaderboard_settings") or {}).model_dump(mode="json")
     period_id = (payload.get("period") or {}).get("id")
     period = next((item for item in settings["seasons"] if item["id"] == period_id), None)
+    movement = payload.get("movement")
+    comparison = None
+    if isinstance(movement, dict):
+        if movement.get("basis") == "start":
+            comparison = {"basis": "start"}
+        elif movement.get("basis") == "day" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(movement.get("date"))):
+            comparison = {"basis": "day", "date": movement["date"]}
     return {
         **_normalize_stat_ranking(payload),
         "leaderboard_settings": settings,
@@ -633,6 +653,16 @@ def _normalize_public_leaderboard_projection(payload: dict[str, Any]) -> dict[st
             "leaderboard_scopes": max(0, int(summary.get("leaderboard_scopes") or len(scopes))),
             "filtered_players": max(0, int(summary.get("filtered_players") or 0)),
         },
+        "first_active_league": payload.get("first_active_league") if isinstance(payload.get("first_active_league"), str) else None,
+        "movement": comparison,
+        "podium": _normalize_public_leaderboard_rows((payload.get("podium") or [])[:MAX_PODIUM_PLAYERS]),
+        "podium_count": max(0, int(payload.get("podium_count") or 0)),
+        "player_options": [
+            {"player_id": row["player_id"], "player_name": row["player_name"], "rank": row["rank"]}
+            for row in (payload.get("player_options") or [])[:MAX_PLAYER_SUGGESTIONS]
+            if isinstance(row, dict) and type(row.get("player_id")) in (str, int)
+            and isinstance(row.get("player_name"), str) and type(row.get("rank")) is int
+        ],
         "leaderboard": _normalize_public_leaderboard_rows(payload.get("leaderboard") or []),
         "badges_available": badges_enabled() and payload.get("badges_available") is not False,
         "snapshot": snapshot_rows[0] if snapshot_rows else None,
