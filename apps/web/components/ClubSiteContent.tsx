@@ -14,22 +14,34 @@ import {
   safeSiteUrl,
   type SiteDocument,
 } from "@/lib/clubSite";
+import { homepageTimezone } from "@/lib/homepageEvents";
+import UpcomingEvents from "./UpcomingEvents";
+import home from "./ClubHome.module.css";
 import styles from "./ClubWebsite.module.css";
 export default function ClubSiteContent({
   document: doc,
   slug,
   pageSlug = "home",
+  initialMinute,
   trophies = [],
   tournamentHighlights = [],
 }: {
   document: SiteDocument;
   slug: string;
   pageSlug?: string;
+  initialMinute?: string;
   trophies?: SeasonTrophy[];
   tournamentHighlights?: TournamentGoldHighlight[];
 }) {
   const page = doc.pages.find((p) => p.slug === pageSlug);
   const links = publicClubLinks(doc);
+  const showPlayers = doc.page_visibility?.players !== "private";
+  const shortcuts = [
+    ["Latest results", "matches"], ["Leaderboards", "leaderboards"],
+    ["Weekly recap", "weekly-recap"], ["Tournaments", "tournaments"],
+  ].filter(([, key]) => links.some(([, path]) => path === key));
+  const events = (doc.homepage_events ?? []).filter(e =>
+    !e.url.startsWith("/") || (e.url.startsWith(`/clubs/${slug}/`) && canLinkClubPage(doc, slug, e.url)));
   const championships = doc.page_visibility?.trophies === "private" ? [] : trophies
     .filter((trophy) => trophy.recipient_type === "club" && trophy.is_current_champion !== false &&
       (trophy.award_key === "club_cup_champion" || trophy.award_key === "division_champion"))
@@ -39,27 +51,48 @@ export default function ClubSiteContent({
   return (
     <div>
       {pageSlug === "home" ? (
-        <section
-          className={styles.hero}
-          style={{ borderTop: `5px solid ${doc.accent}` }}
-        >
-          <p className={styles.eyebrow}>
-            {doc.location || "Welcome to our club"}
-          </p>
-          <h1>{doc.name}</h1>
-          <div className={championships.length ? styles.heroWithChampionships : undefined}>
-            <div className={styles.introduction}>
-              {doc.description && <p>{doc.description}</p>}
-              {doc.visitor_info && (
-                <>
-                  <h2>Planning a visit?</h2>
-                  <p>{doc.visitor_info}</p>
-                </>
+        <div className={home.home}>
+          <UpcomingEvents
+            events={events}
+            slug={slug}
+            initialMinute={initialMinute}
+            location={doc.location}
+            accent={doc.accent}
+            timezone={homepageTimezone(doc.leaderboard?.timezone)}
+          />
+          {(showPlayers || shortcuts.length > 0) && (
+            <div className={`${styles.card} ${home.tools}`}>
+              {showPlayers && (
+                <form action={`/clubs/${slug}/players`} method="get" role="search" className={home.search}>
+                  <label htmlFor="club-player">Find a player</label>
+                  <input type="search" id="club-player" name="q" maxLength={80} placeholder="Player name" />
+                  <button type="submit" className={styles.primary}>Search</button>
+                </form>
               )}
+              <div className={home.links}>
+                {shortcuts.map(([label, path]) => (
+                  <Link key={path} href={`/clubs/${slug}/${path}`} prefetch={false}>{label}</Link>
+                ))}
+              </div>
             </div>
-            {championships.length > 0 && <ClubChampionshipHighlights trophies={championships} slug={slug} />}
-          </div>
-        </section>
+          )}
+          {(doc.description || doc.visitor_info || championships.length > 0) && (
+            <section className={`${styles.card} ${home.info}`}>
+              <div className={championships.length ? styles.heroWithChampionships : undefined}>
+                <div className={styles.introduction}>
+                  {doc.description && <p>{doc.description}</p>}
+                  {doc.visitor_info && (
+                    <>
+                      <h2>Planning a visit?</h2>
+                      <p>{doc.visitor_info}</p>
+                    </>
+                  )}
+                </div>
+                {championships.length > 0 && <ClubChampionshipHighlights trophies={championships} slug={slug} />}
+              </div>
+            </section>
+          )}
+        </div>
       ) : (
         <h1>{page.title}</h1>
       )}
@@ -92,7 +125,6 @@ export default function ClubSiteContent({
             )}
             {block.kind === "image" && safeImageUrl(block.url) && (
               <figure style={{ margin: 0 }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={safeImageUrl(block.url)}
                   alt={block.alt}
@@ -123,23 +155,6 @@ export default function ClubSiteContent({
           </section>
         ))}
       </div>
-      {pageSlug === "home" && links.length > 0 && (
-        <section>
-          <h2>Around the club</h2>
-          <div className={styles.grid}>
-            {links.map(([label, path]) => (
-              <Link
-                key={path}
-                className={styles.cardLink}
-                href={`/clubs/${slug}/${path}`}
-              >
-                <strong>{label}</strong>
-                <small>Explore →</small>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   );
 }
