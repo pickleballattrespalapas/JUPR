@@ -339,6 +339,17 @@ global.fetch = async (url, options = {}) => {
   assert.match(eventsError([{ ...event, start_date: "2027-02-29" }], "alpha"), /valid date/);
   assert.match(eventsError([event, { ...event, id: "2" }], "alpha"), /repeats/);
   const line = "2099-12-26 | 18:00 | Moneyball | " + eventUrl + " | 4.0+ | $10 | Check in early";
+  const mobile = "https://mobileapp.courtreserve.com/Online/Events/Details/8043/ABC1234";
+  const reservation = mobile.replace("mobileapp.", "app.") + "?resId=12345678";
+  const onMobile = reviewImport(line.replace(eventUrl, mobile), [], "alpha");
+  assert.deepEqual(onMobile.errors, []);
+  const withReservation = reviewImport(line.replace(eventUrl, reservation), applyImport(onMobile, []), "alpha");
+  assert.deepEqual(withReservation.errors, []);
+  assert.equal(withReservation.rows[0].action, "Update");
+  assert.equal(withReservation.rows[0].event.url, reservation);
+  for (const bad of [reservation + "&token=secret", reservation + "x", mobile + "#staff", mobile.replace("mobileapp.", "staff.")]) {
+    assert.ok(reviewImport(line.replace(eventUrl, bad), [], "alpha").errors.length);
+  }
   const reviewed = reviewImport(line, [], "alpha");
   assert.deepEqual(reviewed.errors, []);
   const imported = applyImport(reviewed, []);

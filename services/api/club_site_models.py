@@ -154,7 +154,8 @@ class LeaderboardSettings(StrictModel):
 CLOCK = r"([01][0-9]|2[0-3]):[0-5][0-9]"
 DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 COURTRESERVE = re.compile(
-    r"https://app\.courtreserve\.com/Online/Events/(?:Public|Details)/([0-9]+/[0-9]+)/?", re.I
+    r"https://(?:mobile)?app\.courtreserve\.com/Online/Events/(?:Public|Details)/"
+    r"([0-9]+/[a-z0-9]+)/?(?:\?resId=[0-9]+)?", re.I | re.ASCII
 )
 TOURNAMENT = re.compile(r"/clubs/[a-z0-9_-]+/tournament-registration\?tournament_id=[a-zA-Z0-9_-]+")
 

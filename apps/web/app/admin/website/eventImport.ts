@@ -5,7 +5,7 @@ export const importFormat = "YYYY-MM-DD | HH:mm | Title | Public link | Level | 
 export function eventPrompt(name: string, timezone: string) {
   return `Look up the requested events for ${name} on CourtReserve just this once. Prepare a PCS homepage import in ${timezone} club time. Return plain text without headings, one line per event in this format:
 ${importFormat}
-Use 24-hour start times and verified direct https://app.courtreserve.com/Online/Events/Public/ or /Details/ links with the club and event numbers. Keep the last three fields blank when unknown. Include only public details, no attendee information or staff links. Flag missing or ambiguous events separately. Do not change anything in CourtReserve.`;
+Use 24-hour start times and verified public event links from app.courtreserve.com or mobileapp.courtreserve.com. Keep the exact event code and numeric resId if present. Keep the last three fields blank when unknown. Include only public details, no attendee information or staff links. Flag missing or ambiguous events separately. Do not change anything in CourtReserve.`;
 }
 
 type ImportItem = { event: HomepageEvent; action: "Add" | "Update" | "Unchanged" };

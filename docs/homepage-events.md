@@ -18,7 +18,7 @@ Paste plain text in the event editor, with one event per line, no header, separa
 YYYY-MM-DD | HH:mm | Title | Public link | Level | Price | Short description
 ```
 
-Use the club’s local time in 24-hour format. The first four fields are required for imports. Accept direct CourtReserve links of the form `https://app.courtreserve.com/Online/Events/Public/{club}/{event}` or the corresponding `Details` URL. Use a verified public link without query parameters or shorteners.
+Use the club’s local time in 24-hour format. The first four fields are required for imports. Accept direct CourtReserve links of the form `https://app.courtreserve.com/Online/Events/Public/{club}/{event}` or the corresponding `Details` URL. The mobileapp.courtreserve.com host also works. Keep the alphanumeric event code and optional numeric resId exactly as shown on the verified public event page. Other query parameters and shortened links are rejected.
 
 Review the additions and updates, then **Apply to draft**. The same club and event numbers on the same date identify a listing. Reimporting preserves featured placement, custom expiration and blank optional fields. A different date creates another occurrence. For a reschedule to a different day, edit the original listing directly. Remove cancellations manually.
 
