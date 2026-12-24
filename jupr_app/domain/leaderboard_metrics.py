@@ -5,7 +5,7 @@ and tournament games and retains legacy ties without inventing a win or loss.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import datetime
 from math import isclose, isfinite
 from typing import Any
@@ -66,6 +66,7 @@ def compute_overall_metrics(
     """
     zone = ZoneInfo(timezone)
     totals: dict[str, dict[str, Any]] = defaultdict(lambda: {
+        "recent_ratings": deque(maxlen=5),
         "games": 0, "wins": 0, "points": 0, "current_win_streak": 0,
         "longest_win_streak": 0, "close_games": 0, "close_wins": 0,
         "rating_games": 0, "opponent_total": 0.0, "expected_wins": 0.0,
@@ -87,6 +88,13 @@ def compute_overall_metrics(
             team = [str(match[slot]) for slot in _SLOTS[side * 2:side * 2 + 2]]
             for index, pid in enumerate(team):
                 current = totals[pid]
+                # Retain a bounded tail during the existing cached stats pass.
+                # Never connect a chart across a missing post-match rating.
+                end = _rating(match.get(f"{_SLOTS[side * 2 + index]}_r_end"))
+                if end is None or end <= 0:
+                    current["recent_ratings"].clear()
+                else:
+                    current["recent_ratings"].append(round(end, 5))
                 current["games"] += 1
                 current["wins"] += int(won)
                 current["points"] += margin
@@ -123,6 +131,7 @@ def compute_overall_metrics(
                                         -(item[1]["wins"] / item[1]["games"]), item[0]))
         other, pair = partners[0] if partners else (None, {"games": 0, "wins": 0})
         result[pid] = {
+            "rating_trend_jupr": list(current["recent_ratings"]),
             "games": games, "point_differential": current["points"],
             "average_margin": current["points"] / games,
             "current_win_streak": current["current_win_streak"],

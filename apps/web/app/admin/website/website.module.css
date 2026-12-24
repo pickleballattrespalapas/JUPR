@@ -67,3 +67,30 @@
     grid-template-columns: 1fr;
   }
 }
+.events {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.events h2, .events p {
+  margin: 0 0 0.5rem;
+}
+.events .feature {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.eventRow {
+  border-top: 1px solid #cbd5e1;
+  padding-top: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: space-between;
+  align-items: center;
+}
+.events label {
+  min-width: 0;
+}
+.preview form {
+  pointer-events: none;
+}

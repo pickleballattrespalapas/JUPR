@@ -139,10 +139,11 @@ global.fetch = async (url, options = {}) => {
   let markup = await render({ season: seasonId });
   assert.equal(requests.at(-1).options.season, seasonId);
   const titles = [...markup.matchAll(/<h2[^>]*>(?:<a[^>]*>)?([^<]+)(?:<\/a>)?<\/h2>/g)].map(match => match[1]);
-  assert.deepEqual(titles, ["Stu", "Most improved", "Most games played", "Best win %", "Most wins", "Best close-game record", "Best partnership", "Biggest upset"]);
+  assert.deepEqual(titles, ["Stu", "Overall standings", "Highlights", "Most improved", "Most games played", "Best win %", "Most wins", "Best close-game record", "Best partnership", "Biggest upset"]);
   assert.doesNotMatch(markup, /data-testid="leaderboard-summary"/);
   assert.match(markup, /Sep 15, 2026 onward/);
-  assert.match(markup, /Ratings and ranks show current standing/);
+  assert.match(markup, /Records and gain cover this period. Ratings are current/);
+  assert.match(markup, /aria-current="page">Standings/);
   assert.match(markup, /at least 10 recorded games/);
   assert.match(markup, /Minimum 6 close games/);
   assert.match(markup, /Minimum 8 games together/);
@@ -158,11 +159,112 @@ global.fetch = async (url, options = {}) => {
   assert.match(markup, /<h2[^>]*><a[^>]*>Most improved/);
   assert.doesNotMatch(markup, /<th\b[^>]*>(Games|W-L)<\/th>/, "Stats controls still hide table columns");
 
+  const selected = { ...row, player_id: 2, player_name: "Lina", rank: 52, board_position: 53,
+    rank_delta: -2, rating_trend_jupr: [4.15, 4.25, 4.2] };
+  data.snapshot = selected;
+  data.podium = [row];
+  data.movement = { basis: "day", date: "2026-10-21" };
+  markup = await render({ season: seasonId, player: "2" });
+  assert.match(markup, /data-testid="leaderboard-podium"/);
+  assert.match(markup, /id="leaderboard-player-2"/);
+  assert.match(markup, /Down 2 places/);
+  assert.match(markup, /\+0\.050/);
+  assert.match(markup, /4\.150 → 4\.250 → 4\.200/);
+  assert.match(markup, /Oct 21, 2026/);
+  assert.match(markup, /page=2#standing-2/);
+  assert.match(markup, /data-testid="leaderboard-trend"/);
+  assert.doesNotMatch(await render({}, { rating_changes: false }), /Down 2 places|leaderboard-trend|post-game ratings/);
+  assert.doesNotMatch(await render({}, { ratings: false }), /leaderboard-trend|post-game ratings/);
+  data.leaderboard = [selected];
+  data.filters.search = "Lina";
+  markup = await render({ q: "Lina" });
+  assert.match(markup, /data-selected="true"/);
+  assert.doesNotMatch(markup, /leaderboard-podium/);
+  data.filters.search = "";
+  data.leaderboard = [row];
+  data.snapshot = row;
+  const coLeaders = [{ ...selected, win_pct: 75, stat_place: 1, board_position: 1, gap_jupr: 0.125 }, { ...row, win_pct: 75, stat_place: 1 },
+    { ...row, player_id: 3, player_name: "Zoe", win_pct: 50, rank: 11, stat_place: 3 }];
+  data.podium = coLeaders;
+  data.leaderboard = coLeaders;
+  data.snapshot = coLeaders[0];
+  data.filters.sort = "win_pct";
+  markup = await render({ sort: "win_pct", player: "2", season: seasonId });
+  const podiumPart = html => html.match(/<section[^>]*data-testid="leaderboard-podium"[\s\S]*?<\/section>/)?.[0] || "";
+  let featured = podiumPart(markup);
+  assert.match(featured, /Best win percentage/);
+  assert.match(featured, /Tied #1[\s\S]*Lina[\s\S]*Stu[\s\S]*75\.0%/);
+  assert.match(featured, /#3[\s\S]*Zoe[\s\S]*50\.0%/);
+  assert.doesNotMatch(featured, /#2|4\.200|Down 2 places/);
+  const ranks = html => [...html.matchAll(/data-testid="leaderboard-row"[^>]*><td[^>]*>(#[0-9]+|—)<\/td>/g)].map(match => match[1]);
+  assert.deepEqual(ranks(markup), ["#1", "#1", "#3"]);
+  assert.match(markup, /Win % rank<\/dt><dd>#1/);
+  assert.doesNotMatch(markup, /#52|Rank in the table|Down 2 places|Places gained|Gap to #|>Gap<|Top rated|Win % #1/);
+  assert.match(markup, /href="#standing-2">Jump to row/);
+  assert.match(markup, /aria-sort="descending">Win %/);
+  for (const [key, field, value] of [
+    ["matches", "match_counts", "12 games"], ["wins", "records", "8 wins"], ["gain", "rating_changes", "+0.050"],
+    ["rating", "ratings", "4.200"], ["win_pct", "win_percentage", "75.0%"],
+  ]) {
+    data.filters.sort = key;
+    const sorted = await render({ sort: key });
+    featured = podiumPart(sorted);
+    assert.deepEqual(ranks(sorted), ["#1", "#1", "#3"], key);
+    assert.ok(featured.includes(value), key);
+    assert.ok(featured.includes(`data-stat="${key}"`));
+    const hidden = await render({ sort: key }, { [field]: false });
+    assert.equal(podiumPart(hidden), "", `${field} hides its podium`);
+    assert.deepEqual(ranks(hidden), [], `${field} hides its placements`);
+  }
+  const wins = [22, 14, 13, 13, 11].map((wins, i) => ({
+    ...row, player_id: i + 1, player_name: `Player ${i + 1}`, rank: [3, 9, 1, 2, 6][i], wins,
+    stat_place: [1, 2, 3, 3, 5][i], board_position: i + 1, rank_delta: 4,
+  }));
+  data.filters.sort = "wins";
+  data.leaderboard = wins;
+  data.snapshot = wins[3];
+  data.podium = wins.slice(0, 4);
+  markup = await render({ sort: "wins" });
+  assert.deepEqual(ranks(markup), ["#1", "#2", "#3", "#3", "#5"]);
+  assert.match(markup, /Wins rank<\/dt><dd>#3/);
+  assert.doesNotMatch(markup, /Wins #|Up 4 places|>Gap</);
+  data.filters.search = "Player 4";
+  data.leaderboard = [wins[3]];
+  markup = await render({ sort: "wins", q: "Player 4", per_page: "3" });
+  assert.deepEqual(ranks(markup), ["#3"]);
+  assert.match(markup, /sort=wins[^"]*page=2&amp;per_page=3#standing-4/);
+  data.filters.search = "";
+  data.filters.sort = "win_pct";
+  delete data.movement;
+  data.podium = Array.from({ length: 6 }, (_, i) => ({ ...row, player_id: i + 1, player_name: `Player ${i + 1}`, stat_place: 1 }));
+  data.podium_count = 7;
+  data.podium_ties = [{ player_id: 7, player_name: "Seventh" }];
+  featured = podiumPart(await render({ sort: "win_pct" }));
+  assert.match(featured, /View 7 tied players/);
+  assert.match(featured, /<details[\s\S]*Player 1[\s\S]*Seventh[\s\S]*<\/details>/);
+  delete data.podium_count;
+  delete data.podium_ties;
+  data.filters.sort = "name";
+  markup = await render({ sort: "name" });
+  assert.equal(podiumPart(markup), "");
+  assert.doesNotMatch(markup, />Rank<|>Gap<|Up 4 places/);
+  data.filters.sort = "matches";
+  data.leaderboard = [row];
+  data.snapshot = row;
+  data.podium = [row];
+  markup = await render({ sort: "matches" });
+  assert.equal(podiumPart(markup), "", "An old cached rating podium cannot fill in for Games");
+  assert.deepEqual(ranks(markup), ["—"], "An unavailable category place never falls back to rating rank");
+  assert.match(markup, /Games rank<\/dt><dd>—/);
+  data.filters.sort = "rank";
+  data.snapshot = row;
+  delete data.podium;
+
   const savedCards = [...data.leaderboard_settings.cards];
   data.leaderboard_settings.cards = ["most_improved", "most_wins", "average_margin", "biggest_upset"];
   markup = await render({ season: seasonId }, { rating_changes: false });
   assert.deepEqual([...markup.matchAll(/<h2[^>]*>(?:<a[^>]*>)?([^<]+)(?:<\/a>)?<\/h2>/g)].map(match => match[1]),
-    ["Stu", "Most improved", "Most wins", "Best average margin", "Biggest upset"],
+    ["Stu", "Overall standings", "Highlights", "Most improved", "Most wins", "Best average margin", "Biggest upset"],
     "All four selected cards appear even when rating gains are hidden elsewhere");
   assert.doesNotMatch(markup, /<th\b[^>]*>(Gain|Gap)<\/th>/, "Showing Most improved does not enable Gain or Gap columns");
   data.leaderboard_settings.cards = savedCards;
@@ -250,6 +352,25 @@ global.fetch = async (url, options = {}) => {
       assert.equal(renderedTitles.includes(title), title !== hiddenCard, `League card ${title} still honors ${displayField}`);
     }
   }
+
+  data.first_active_league = "Winter";
+  data.filters.league_view = "past";
+  data.filters.status = "all";
+  for (const status of [undefined, "active", "inactive", "all"]) {
+    markup = await render({ league_view: "past", league: "Ladder", ...(status ? { status } : {}) });
+    assert.equal(requests.at(-1).options.status, "all", "Historical standings always request all participants, even from an old filtered link");
+    assert.match(markup, /All participants are included, regardless of current activity/);
+    assert.doesNotMatch(markup, /data-testid="leaderboard-status-(?:active|inactive|all)"/, "Current activity cannot hide past participants");
+    assert.match(markup, /name="status" value="all"/, "Historical searches retain all participants");
+    const activeLink = markup.match(/href="([^"]+)"[^>]*>Active leagues<\/a>/)[1];
+    assert.match(activeLink, /league=Winter/);
+    assert.doesNotMatch(activeLink, /(?:status|league_view)=/, "Returning to active leagues restores its active-player default");
+  }
+  data.filters.league_view = "active";
+  data.filters.status = "active";
+  markup = await render();
+  assert.equal(requests.at(-1).options.status, "active");
+  assert.match(markup, /data-testid="leaderboard-status-active"/);
 
   for (const available of [true, false]) {
     data.badges_available = available;

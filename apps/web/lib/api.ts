@@ -15,6 +15,11 @@ export type ClubSummary = {
 export type LeaderboardTeamMember = { player_id: string | number; player_name: string };
 
 export type LeaderboardEntry = {
+  stat_place?: number;
+  rank_delta?: number;
+  rank_debut?: boolean;
+  board_position?: number;
+  rating_trend_jupr?: number[];
   rank?: number | null;
   rank_position?: number | null;
   club_id?: string;
@@ -69,6 +74,12 @@ export type LeaderboardScope = {
 };
 
 export type LeaderboardResponse = {
+  first_active_league?: string | null;
+  movement?: { basis: "start" } | { basis: "day"; date: string } | null;
+  podium?: LeaderboardEntry[];
+  podium_count?: number;
+  podium_ties?: { player_id: string | number; player_name: string }[];
+  player_options?: { player_id: string | number; player_name: string; rank: number }[];
   club: { id: string; slug: string; name: string };
   scopes: LeaderboardScope[];
   selected_scope: string;
@@ -668,7 +679,7 @@ export type LeaderboardRequest = {
   leagueView?: "active" | "past";
   status?: "active" | "inactive" | "all";
   search?: string | null;
-  sort?: "rank" | "rating" | "matches" | "win_pct" | "gain" | "name";
+  sort?: "rank" | "rating" | "matches" | "win_pct" | "gain" | "wins" | "name";
   playerId?: string | number | null;
   season?: string | null;
   limit?: number;

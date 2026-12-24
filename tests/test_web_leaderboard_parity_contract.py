@@ -10,14 +10,17 @@ def test_leaderboard_page_has_parity_controls_and_states():
     source = PAGE.read_text(encoding="utf-8")
 
     assert 'return "active";' in source
-    assert 'name="q"' in source
+    assert '<PublicPlayerSearch' in source and 'localOptions={choices}' in source
+    assert 'name="q"' in Path("apps/web/components/PublicPlayerSearch.tsx").read_text(encoding="utf-8")
     assert 'data-testid="leaderboard-player-snapshot"' in source
     assert 'data-testid="leaderboard-pagination"' in source
     assert 'data-testid="leaderboard-empty-state"' in source
     assert 'data-testid="leaderboard-filter-empty-state"' in source
     assert 'data-testid="leaderboard-error-state"' in source
     assert 'data-testid="leaderboard-league-view-toggle"' in source
-    assert '"Past leagues"' in source
+    assert 'Past leagues</Link>' in source
+    assert 'data-testid="leaderboard-podium"' in source
+    assert 'data-testid="leaderboard-trend"' in source
     for label in ("Gain", "Gap", "Qualification"):
         assert f">{label}<" in source
     assert ">Badges<" not in source
