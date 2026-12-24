@@ -81,13 +81,11 @@
 .status a:hover, .status [aria-current="page"] { background: #dbeafe; }
 .board .note, .pagination { color: var(--dim); font-size: .9rem; }
 .board p.note { margin-bottom: .75rem; }
-.sort, .podiumTitle {
+.sort {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   font-size: .92rem;
-}
-.sort {
   gap: .22rem;
   border-block: 1px solid #e2e8f0;
   padding: .38rem 0;
@@ -105,8 +103,7 @@
   padding-inline: .88rem;
 }
 .sort a:hover, .sort [aria-current="page"] { background: #dbeafe; }
-.podiumTitle { gap: .2rem .85rem; margin-bottom: .5rem; }
-.podiumTitle span { color: var(--dim); font-size: .84rem; }
+.podiumTitle { margin-bottom: .5rem; font-size: .92rem; }
 .podium {
   display: grid;
   grid-auto-flow: column;
@@ -151,7 +148,6 @@
 .ties .names { margin: .6rem 0; }
 .podium b { font-size: 1.45rem; }
 .podium small { color: var(--dim); font-size: .88rem; }
-.statPlace { display: block; font-size: .82rem; margin-top: .22rem; color: var(--dim); }
 .up { color: #166534; }
 .down { color: #b91c1c; }
 .flat { color: var(--dim); }
@@ -225,7 +221,7 @@
   .tools { gap: .4rem; }
   .status { gap: .22rem; }
   .status a { padding: .46rem .65rem; font-size: .85rem; }
-  .sort { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: .88rem; }
+  .sort { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: clamp(.78rem, 3.9vw, .88rem); }
   .sort strong { margin: 0; text-align: center; }
   .sort a { padding-inline: 0; }
   .podium { gap: .38rem; margin-top: .6rem; }

@@ -86,6 +86,12 @@ def test_stat_podium_tracks_selected_metric_without_changing_rank_or_fetching_hi
     active = standings(db, sort="matches", status="active")
     assert [p["player_id"] for p in active["podium"]] == [2, 1]
     assert all(p["stat_place"] == 1 for p in active["podium"])
+    # The inactive player's shared link must locate them by wins among all
+    # players, without affecting either active player's place.
+    outside = standings(db, sort="wins", status="active", player_id=3, limit=1)
+    assert outside["snapshot"]["rank"] == 3
+    assert outside["snapshot"]["stat_place"] == outside["snapshot"]["board_position"] == 1
+    assert [(p["player_id"], p["stat_place"]) for p in outside["podium"]] == [(2, 1), (1, 1)]
     assert len(db.match_queries) == reads
 
 
@@ -108,6 +114,8 @@ def test_placements_handle_long_ties_and_incomplete_periods():
     assert {p["player_id"] for p in with_games["podium"]} == {2, 3}
     assert all(p["matches_played"] and p["rating_gain_jupr"] is not None for p in with_games["podium"])
     assert all("stat_place" not in p for p in with_games["leaderboard"] if not p["matches_played"])
+    assert [p.get("stat_place") for p in with_games["leaderboard"]] == [1, 2] + [None] * 8
+    assert with_games["leaderboard"][1]["rating_gain_jupr"] < 0
 
 
 def test_missing_snapshots_never_create_a_false_change_or_a_continuous_line():
