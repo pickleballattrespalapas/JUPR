@@ -170,3 +170,44 @@
   .summary a { margin-left: 0; }
   .heading a, .row a, .share, .footer, .actions, .summary a { font-size: .92rem; }
 }
+.team > strong { display: none; }
+.table small { display: block; color: var(--muted); font-weight: 400; }
+.table .team, .table .context, .table .breakdown td:first-child { white-space: normal; }
+@media (max-width: 54rem) {
+  .table table, .table tbody { display: block; }
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table tr {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .45rem .75rem;
+    padding: .9rem 0;
+    border-top: 1px solid var(--line);
+    font-variant-numeric: tabular-nums;
+  }
+  .table td {
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    font-size: .93rem;
+  }
+  .table tr:not(.breakdown) td:nth-child(3) { font-weight: 700; margin-left: auto; }
+  .table .team { display: flex; flex-basis: 100%; align-items: baseline; gap: .6rem; }
+  .team > strong { display: block; margin-left: auto; }
+  .score { display: none; }
+  .table .context { flex-basis: 100%; color: var(--muted); font-size: .85rem; }
+  .context[data-label]::before { content: attr(data-label) " "; }
+  .breakdown td:first-child { flex-basis: 100%; font-weight: 700; }
+  .breakdown td[data-label]::before {
+    display: block;
+    content: attr(data-label);
+    font-size: .8rem;
+    color: var(--muted);
+  }
+}

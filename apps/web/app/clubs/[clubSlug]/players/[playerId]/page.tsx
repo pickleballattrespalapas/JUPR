@@ -97,7 +97,7 @@ function teamLabel(clubSlug: string, players: Array<{ id?: string | number | nul
 }
 
 function matchScore(match: PublicMatch): string {
-  return match.score_t1 == null && match.score_t2 == null ? "—" : `${match.score_t1 ?? 0}–${match.score_t2 ?? 0}`;
+  return match.score_t1 == null || match.score_t2 == null ? "—" : `${match.score_t1}–${match.score_t2}`;
 }
 
 function sectionVisible(active: SectionKey, section: SectionKey): boolean {
@@ -159,7 +159,7 @@ function RatingTrend({ points, clubSlug }: { points: PublicRatingHistoryPoint[];
   })).filter((item) => item.coordinates.length > 0);
   return (
     <div data-testid="player-rating-trend" style={{ overflowX: "auto" }}>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Separate doubles and singles JUPR trends by rated match" style={{ width: "100%", minWidth: "560px", height: "auto", border: "1px solid #e2e8f0", borderRadius: "10px", background: "#f8fafc" }}>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Separate doubles and singles JUPR trends by rated match" style={{ width: "100%", height: "auto", border: "1px solid #e2e8f0", borderRadius: "10px", background: "#f8fafc" }}>
         <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} stroke="#cbd5e1" />
         {series.map((item) => item.coordinates.length > 1 ? <polyline key={item.format} data-rating-series={item.format} points={item.coordinates.map(({ x, y }) => `${x},${y}`).join(" ")} fill="none" stroke={item.color} strokeWidth="4" strokeLinejoin="round" /> : null)}
         {series.flatMap((item) => item.coordinates.map(({ point, x, y }) => <circle key={`${item.format}-${point.match_id ?? point.match_number}-${point.match_number}`} data-rating-point={item.format} cx={x} cy={y} r="5" fill={item.color}><title>{`${formatDate(point.date)} · ${item.label} · ${ratingLabel(point.rating_after_jupr)}`}</title></circle>))}
@@ -313,8 +313,7 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
   const placements = stats && result ? playerAwardPlacements(result, player.id).filter(award => {
     if (!show("win_percentage") && /win_pct/.test(award.category_key)) return false;
     if (!show("records") && /most_wins/.test(award.category_key)) return false;
-    if (!show("ratings") && /rating/.test(award.category_key)) return false;
-    return true;
+    return show("ratings") || !/rating/.test(award.category_key);
   }) : [];
   const leagueMetrics = stats ? [
     ...record(stats.wins, stats.losses),
@@ -482,17 +481,58 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
 
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>Format breakdown</h2>
-            <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", minWidth: "600px" }}><thead><tr><th style={thStyle}>Format</th>{show("match_counts") && <th style={thStyle}>Matches</th>}{show("records") && <th style={thStyle}>Record</th>}{show("win_percentage") && <th style={thStyle}>Win %</th>}{show("rating_changes") && <th style={thStyle}>Rating change</th>}</tr></thead><tbody>
-              {data.rating_breakdowns.filter(row => show("singles") || row.format !== "singles").map((row) => <tr key={row.format} data-testid="player-format-row"><td style={tdStyle}>{row.label}</td>{show("match_counts") && <td style={tdStyle}>{row.matches}</td>}{show("records") && <td style={tdStyle}>{row.wins}-{row.losses}</td>}{show("win_percentage") && <td style={tdStyle}>{row.win_pct?.toFixed(1) ?? "—"}%</td>}{show("rating_changes") && <td style={tdStyle}>{signedRating(row.rating_delta_jupr)}</td>}</tr>)}
-            </tbody></table></div>
+            <div className={styles.table}>
+              <table>
+                <thead><tr>
+                  <th>Format</th>
+                  {show("match_counts") && <th>Matches</th>}
+                  {show("records") && <th>Record</th>}
+                  {show("win_percentage") && <th>Win %</th>}
+                  {show("rating_changes") && <th>Rating change</th>}
+                </tr></thead>
+                <tbody>
+                  {data.rating_breakdowns.filter(row => show("singles") || row.format !== "singles").map(row => (
+                    <tr key={row.format} data-testid="player-format-row" className={styles.breakdown}>
+                      <td>{row.label}</td>
+                      {show("match_counts") && <td data-label="Matches">{row.matches}</td>}
+                      {show("records") && <td data-label="Record">{row.wins}–{row.losses}</td>}
+                      {show("win_percentage") && <td data-label="Win %">{row.win_pct == null ? "—" : `${row.win_pct.toFixed(1)}%`}</td>}
+                      {show("rating_changes") && <td data-label="Change">{signedRating(row.rating_delta_jupr)}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </article>
 
           <article style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>{leagueRatings.some(row => row.rating_mode === "overall_stats") ? "League records" : "League rating breakdown"}</h2>
             {leagueRatings.length === 0 ? <p style={{ color: "#475569" }}>No league results yet.</p> : (
-              <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", minWidth: "700px" }}><thead><tr><th style={thStyle}>League</th><th style={thStyle}>JUPR</th>{show("rating_changes") && <th style={thStyle}>Gain</th>}{show("match_counts") && <th style={thStyle}>Matches</th>}{show("records") && <th style={thStyle}>Record</th>}{show("player_status") && <th style={thStyle}>Status</th>}</tr></thead><tbody>
-                {leagueRatings.map((row, index) => <tr key={`${row.league_name ?? "league"}-${index}`}><td style={tdStyle}>{row.league_name ?? "Overall"}{row.rating_mode === "overall_stats" && <small style={{display:"block"}}>Overall doubles{show("rating_changes") && " · gain from league games"}</small>}</td><td style={tdStyle}>{ratingLabel(row.rating_jupr, "Not rated")}</td>{show("rating_changes") && <td style={tdStyle}>{signedRating(row.rating_gain_jupr)}</td>}{show("match_counts") && <td style={tdStyle}>{row.matches_played ?? 0}</td>}{show("records") && <td style={tdStyle}>{row.wins ?? 0}-{row.losses ?? 0}</td>}{show("player_status") && <td style={tdStyle}>{row.is_active === false ? "Inactive" : "Active"}</td>}</tr>)}
-              </tbody></table></div>
+              <div className={styles.table}>
+                <table>
+                  <thead><tr>
+                    <th>League</th><th>JUPR</th>
+                    {show("rating_changes") && <th>Gain</th>}
+                    {show("match_counts") && <th>Matches</th>}
+                    {show("records") && <th>Record</th>}
+                    {show("player_status") && <th>Status</th>}
+                  </tr></thead>
+                  <tbody>
+                    {leagueRatings.map((row, index) => (
+                      <tr key={`${row.league_name ?? "league"}-${index}`} className={styles.breakdown}>
+                        <td>{row.league_name ?? "Overall"}
+                          {row.rating_mode === "overall_stats" && <small>Overall doubles{show("rating_changes") && " · gain from league games"}</small>}
+                        </td>
+                        <td data-label="JUPR">{ratingLabel(row.rating_jupr, "Not rated")}</td>
+                        {show("rating_changes") && <td data-label="Gain">{signedRating(row.rating_gain_jupr)}</td>}
+                        {show("match_counts") && <td data-label="Matches">{row.matches_played ?? 0}</td>}
+                        {show("records") && <td data-label="Record">{row.wins ?? 0}–{row.losses ?? 0}</td>}
+                        {show("player_status") && <td data-label="Status">{row.is_active === false ? "Inactive" : "Active"}</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </article>
         </section>
@@ -559,7 +599,7 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
           </nav>
           <LeaguePicker path={path} section="matches" names={leagues} current={selectedLeague} history={historyView} />
           {matches.length === 0 ? <p data-testid="player-match-empty" style={{ color: "#475569" }}>No matches match this view.</p> : (
-            <div className={styles.table} tabIndex={0} aria-label="Match results" role="region">
+            <div className={styles.table} aria-label="Match results" role="region">
               <table>
                 <thead><tr>
                   <th>Date</th><th>Format</th><th>Result</th><th>Team 1</th>
@@ -574,12 +614,18 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
                     <td><Link prefetch={false} href={detailHref}>{formatDate(match.date)}</Link></td>
                     <td>{match.match_format_label ?? (match.match_format === "singles" ? "Singles" : "Doubles")}</td>
                     <td>{match.player_result === "win" ? "Win" : match.player_result === "loss" ? "Loss" : "—"}</td>
-                    <td>{teamLabel(clubSlug, match.team_1)}</td>
-                    {show("result_scores") && <td><Link prefetch={false} href={detailHref}>{matchScore(match)}</Link></td>}
-                    <td>{teamLabel(clubSlug, match.team_2)}</td>
-                    {show("ratings") && show("rating_changes") && <td>{match.rating_scope === "unrated" ? "Not rated" :
+                    <td className={styles.team}>
+                      <span>{teamLabel(clubSlug, match.team_1)}</span>
+                      {show("result_scores") && <strong>{match.score_t1 ?? "—"}</strong>}
+                    </td>
+                    {show("result_scores") && <td className={styles.score}><Link prefetch={false} href={detailHref}>{matchScore(match)}</Link></td>}
+                    <td className={styles.team}>
+                      <span>{teamLabel(clubSlug, match.team_2)}</span>
+                      {show("result_scores") && <strong>{match.score_t2 ?? "—"}</strong>}
+                    </td>
+                    {show("ratings") && show("rating_changes") && <td className={styles.context} data-label="JUPR">{match.rating_scope === "unrated" ? "Not rated" :
                       <>{ratingLabel(match.player_rating_before_jupr)} → {ratingLabel(match.player_rating_after_jupr)} ({signedRating(match.player_rating_delta_jupr)})</>}</td>}
-                    <td>{match.league ?? "—"}</td>
+                    <td className={styles.context}>{match.league ?? "—"}</td>
                   </tr>;
                 })}</tbody>
               </table>
