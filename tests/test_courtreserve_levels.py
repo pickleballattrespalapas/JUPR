@@ -86,3 +86,35 @@ def test_reject_partial_and_changing_history(monkeypatch):
     db.table = lambda _: 1 / 0
     with pytest.raises(RuntimeError, match="complete"):
         build_level_review(db, club_id="club-1", now=NOW)
+
+
+def test_calendar_games_keep_the_played_day_while_timed_games_use_local_dates():
+    db = sample()
+    games = db.store["matches"]
+    games[1]["date"] = "2026-09-15T00:00:00Z"
+    games[2]["date"] = "2026-11-23T00:00:00Z"
+    games[3]["date"] = "2026-12-24T01:00:01Z"  # Keep the fixture future game after the new clock.
+    # This timestamp is after UTC midnight but still the previous local day.
+    games.append(match(20, "2026-11-23T02:00:00Z", after=2120))
+    # Tomorrow in the calendar, even though UTC midnight has already passed.
+    games.append(match(21, "2026-12-24T00:00:00Z", after=2300))
+    now = datetime(2026, 12, 24, 1, tzinfo=timezone.utc)
+    report = build_level_review(db, club_id="club-1", now=now)
+    rows = {r["id"]: r for r in report["rows"]}
+    assert rows[1]["games"] == 3
+    assert rows[1]["peak_date"] == "2026-11-22"
+    assert rows[3]["peak_date"] == "2026-11-23"
+    assert report["period"]["end_date"] == "2026-12-23"
+    cutoff = build_level_review(db, club_id="club-1", now=now, start=date(2026, 11, 23))
+    player = next(r for r in cutoff["rows"] if r["id"] == 1)
+    assert player["games"] == 1 and player["peak_date"] == "2026-11-23"
+    assert player["peak"] == 1699 / 400
+
+
+def test_first_day_calendar_entry_counts_at_season_boundary():
+    db = sample()
+    db.store["matches"][1]["date"] = "2026-09-15T00:00:00Z"
+    report = build_level_review(db, club_id="club-1", now=NOW)
+    player = next(r for r in report["rows"] if r["id"] == 1)
+    assert player["games"] == 2 and player["peak_date"] == "2026-09-15"
+    assert player["peak"] == 4.25
