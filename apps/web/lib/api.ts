@@ -686,6 +686,56 @@ export type LeaderboardRequest = {
   offset?: number;
 };
 
+type StandingsSort = NonNullable<LeaderboardRequest["sort"]>;
+
+function matchesStandingsSort(data: LeaderboardResponse, sort: StandingsSort): boolean {
+  if (data?.filters?.sort !== sort || !Array.isArray(data.leaderboard)) return false;
+  if (sort === "rank" || sort === "name") return true;
+  const field = {
+    rating: "rating_jupr", matches: "matches_played", win_pct: "win_pct",
+    wins: "wins", gain: "rating_gain_jupr",
+  } as const;
+  // Earlier responses used standings order for Wins and omitted statistic
+  // places. Only the API can place a player across pages, ties and searches.
+  const hasPlace = (row: LeaderboardEntry) =>
+    row[field[sort]] == null || (sort !== "rating" && row.matches_played === 0) ||
+    (Number.isInteger(row.stat_place) && Number(row.stat_place) > 0);
+  return data.leaderboard.every(hasPlace) && (!data.snapshot || hasPlace(data.snapshot)) &&
+    (data.podium ?? []).every(hasPlace);
+}
+
+async function readStandings(path: string, sort: StandingsSort): Promise<ApiResult<LeaderboardResponse>> {
+  const apiBase = baseUrl();
+  const failure = { data: null, error: PUBLIC_LOAD_ERROR };
+  if (!apiBase) return failure;
+  const url = `${apiBase.replace(/\/$/, "")}${path}`;
+  // Keep ordinary reads cached. A fresh signal and no-store bypass both
+  // render-pass memoization and the shared cache for the single recovery GET.
+  for (const retry of [false, true]) {
+    try {
+      const response = await fetch(url, {
+        // Keep the new projection separate from pre-upgrade cache entries.
+        headers: { "X-PCS-Leaderboard": "stat-places-v1" },
+        signal: AbortSignal.timeout(15_000),
+        ...(retry ? { cache: "no-store" } : { next: { revalidate: 60 } }),
+      });
+      if (response.ok) {
+        const data: LeaderboardResponse = await response.json();
+        if (matchesStandingsSort(data, sort)) return { data, error: null };
+      } else {
+        if (retry || ![408, 500, 502, 503, 504].includes(response.status)) return failure;
+        // The statistics worker pool asks for five seconds when busy.
+        const wait = Number(response.headers.get("Retry-After") ?? "0.25");
+        if (!Number.isFinite(wait) || wait < 0 || wait > 5) return failure;
+        await new Promise(resolve => setTimeout(resolve, wait * 1000));
+      }
+    } catch {
+      // A dropped connection or incomplete JSON can also recover once.
+    }
+  }
+  return failure;
+}
+
 export async function getClubLeaderboard(
   clubSlug: string,
   options: LeaderboardRequest = {}
@@ -702,7 +752,9 @@ export async function getClubLeaderboard(
   if (options.limit != null) params.set("limit", String(options.limit));
   if (options.offset != null) params.set("offset", String(options.offset));
   const query = params.toString();
-  return fetchJson<LeaderboardResponse>(`/clubs/${clubSlug}/leaderboards${query ? `?${query}` : ""}`);
+  const path = `/clubs/${clubSlug}/leaderboards${query ? `?${query}` : ""}`;
+  if (options.sort && !options.stat) return readStandings(path, options.sort);
+  return fetchJson<LeaderboardResponse>(path);
 }
 
 export async function getClubPlayers(

@@ -336,6 +336,22 @@ function FilterInputs({ state, omit = [] }: { state: ViewState; omit?: string[] 
     value && !omit.includes(key) ? <input key={key} type="hidden" name={key} value={value} /> : null);
 }
 
+function SortControls({ clubSlug, state }: { clubSlug: string; state: ViewState }) {
+  return (
+    <nav className={styles.sort} aria-label="Sort standings" id="leaderboard-sort">
+      <strong>Sort by</strong>
+      {(Object.keys(sortLabels) as SortKey[]).map(sort => (
+        <Display key={sort} field={sortFields[sort]}>
+          <Link href={pageHref(clubSlug, state, { sort, page: 1 }, "leaderboard-sort")}
+            aria-current={state.sort === sort ? "page" : undefined}>
+            {sortLabels[sort]}
+          </Link>
+        </Display>
+      ))}
+    </nav>
+  );
+}
+
 export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
   const searchParams = await props.searchParams;
   const params = await props.params;
@@ -362,17 +378,24 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
     offset
   });
 
-  const clubName = data?.club?.name ?? clubSlug.replace(/[-_]/g, " ");
   if (error || !data) {
+    const requested: ViewState = {
+      league: requestedLeague, leagueView, status: selectedStatus, sort: selectedSort,
+      search, player: selectedPlayer, season: requestedSeason, page, pageSize,
+    };
     return (
-      <section data-testid="leaderboard-error-state">
-        <p style={{ color: "#2563eb", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", fontSize: "0.78rem" }}>Leaderboards</p>
-        <h1>{clubName} leaderboards</h1>
+      <section className={styles.board} data-testid="leaderboard-error-state">
+        <div className={styles.heading}><h1>Leaderboards</h1></div>
+        <SortControls clubSlug={clubSlug} state={requested} />
         <div role="alert" style={{ ...cardStyle, borderColor: "#fecaca", background: "#fef2f2" }}>
-          <strong>Leaderboards are unavailable right now.</strong>
-          <p style={{ marginBottom: 0, color: "#7f1d1d" }}>Please try again shortly.</p>
+          <strong>{selectedSort === "rank" ? "Leaderboards are unavailable right now."
+            : `We couldn’t load the leaderboard sorted by ${sortLabels[selectedSort]}.`}</strong>
+          <p>Please try again shortly or choose another sort.</p>
+          <div className={styles.actions} style={{ marginTop: "0.75rem" }}>
+            <a href={pageHref(clubSlug, requested)}>Retry leaderboards</a>
+            <Link href={`/clubs/${encodeURIComponent(clubSlug)}`}>Return to club home</Link>
+          </div>
         </div>
-        <p><Link href={`/clubs/${encodeURIComponent(clubSlug)}/leaderboards`}>Retry leaderboards</Link> · <Link href={`/clubs/${encodeURIComponent(clubSlug)}`}>Return to club home</Link></p>
       </section>
     );
   }
@@ -533,19 +556,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
       )}
       {selectedPlayer && !snapshot && <p className={styles.note}>This player has no standing in this group. <Link href={pageHref(clubSlug, state, { player: "" })}>Clear player</Link></p>}
 
-      {entries.length > 0 && (
-        <nav className={styles.sort} aria-label="Sort standings" id="leaderboard-sort">
-          <strong>Sort by</strong>
-          {(Object.keys(sortLabels) as SortKey[]).map(sort => (
-            <Display key={sort} field={sortFields[sort]}>
-              <Link href={pageHref(clubSlug, state, { sort, page: 1 }, "leaderboard-sort")}
-                aria-current={state.sort === sort ? "page" : undefined}>
-                {sortLabels[sort]}
-              </Link>
-            </Display>
-          ))}
-        </nav>
-      )}
+      {entries.length > 0 && <SortControls clubSlug={clubSlug} state={state} />}
       {!search && <Podium rows={podium} ties={data.podium_ties ?? []} count={data.podium_count ?? podium.length}
         clubSlug={clubSlug} selected={pinned} sort={state.sort}
         standingsHref={pageHref(clubSlug, state, { page: 1 }, "standings")} />}

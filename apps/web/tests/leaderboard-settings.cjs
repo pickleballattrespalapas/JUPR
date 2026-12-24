@@ -408,5 +408,61 @@ global.fetch = async (url, options = {}) => {
   assert.equal(requestedUrl.searchParams.get("offset"), "50");
   await api.getClubLeaderboard("tres-palapas");
   assert.equal(requestedUrl.searchParams.has("season"), false, "Omitted season lets the API choose the published default");
+
+  // Exercise the actual server reader and page together. The previous API
+  // accepted "wins" but returned standings, and sent no places for Win %.
+  mocks["@/lib/api"].getClubLeaderboard = api.getClubLeaderboard;
+  const board = (sort, rows) => ({
+    ...data, filters: { ...data.filters, sort }, leaderboard: rows, podium: rows.slice(0, 3),
+    snapshot: null, pagination: { total: rows.length, offset: 0, limit: 50, has_more: false },
+  });
+  const reads = [];
+  function responses(...results) {
+    reads.length = 0;
+    global.fetch = async (url, init) => {
+      reads.push({ url, init });
+      const result = results.shift();
+      if (result instanceof Error) throw result;
+      return typeof result === "number" ? new Response("private error", { status: result }) : Response.json(result);
+    };
+  }
+  for (const [sort, first] of [
+    ["wins", board("rank", [row])], ["win_pct", board("win_pct", [row])],
+    ["rating", 503], ["gain", new TypeError("connection lost")], ["matches", 502],
+  ]) {
+    responses(first, board(sort, [{ ...row, rank: 7, stat_place: 1 }]));
+    markup = await render({ sort, season: "2026" });
+    assert.equal(reads.length, 2, sort);
+    assert.equal(reads[0].url, reads[1].url);
+    assert.equal(new URL(reads[1].url).searchParams.get("sort"), sort);
+    assert.equal(reads[1].init.cache, "no-store");
+    assert.ok(reads[1].init.signal, "A separate fetch signal bypasses request memoization");
+    assert.deepEqual(ranks(markup), ["#1"]);
+    assert.ok(podiumPart(markup).includes(`data-stat="${sort}"`));
+  }
+  responses(board("wins", [{ ...row, matches_played: 0, wins: 0, losses: 0 }]));
+  assert.deepEqual(ranks(await render({ sort: "wins" })), ["—"]);
+  assert.equal(reads.length, 1, "Missing games are not a stale ranking");
+  responses(board("rating", [{ ...row, stat_place: 1 }]));
+  assert.deepEqual(ranks(await render({ sort: "rating" })), ["#1"]);
+  assert.equal(reads.length, 1);
+  responses(board("rank", [row]), board("rank", [row]));
+  markup = await render({ sort: "wins", league: "Mixed doubles", status: "all", season: "2026",
+    player: "15", q: "A & B", page: "2", per_page: "10" });
+  assert.equal(reads.length, 2, "Stop after one fresh read");
+  assert.doesNotMatch(markup, /data-testid="leaderboard-table"|aria-current="page">Standings/);
+  const retry = new URL(markup.match(/href="([^"]+)">Retry leaderboards<\/a>/)[1].replaceAll("&amp;", "&"), "https://fixture.test");
+  assert.deepEqual(Object.fromEntries(retry.searchParams), {
+    league: "Mixed doubles", status: "all", sort: "wins", q: "A & B", player: "15",
+    season: "2026", page: "2", per_page: "10",
+  });
+  assert.match(markup, /aria-label="Sort standings"/);
+  for (const status of [403, 404, 422, 429, 503]) {
+    responses(status, status);
+    markup = await render({ sort: "rating" });
+    assert.equal(reads.length, status === 503 ? 2 : 1);
+    assert.match(markup, /data-testid="leaderboard-error-state"/);
+    assert.doesNotMatch(markup, /private error/);
+  }
   console.log("Overall leaderboard: 20 grouped choices, season winner cards and links, persisted card depth/minimums, generic metrics, independent Overall card visibility, preserved table/league display controls, card order, season validation and draft/publish isolation passed.");
 })().catch(error => { console.error(error); process.exitCode = 1; });
