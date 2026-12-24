@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getPublicSite, publicSiteFetch } from "@/lib/clubSiteServer";
 import type { SeasonTrophy } from "@/lib/interclubAwards";
 import type { TournamentGoldHighlight } from "@/lib/tournamentHighlights";
+import { clubMinute, homepageTimezone } from "@/lib/homepageEvents";
 import ClubSiteContent from "@/components/ClubSiteContent";
 export default async function ClubHome(props: { params: Promise<{ clubSlug: string }> }) {
   const params = await props.params;
@@ -16,5 +17,7 @@ export default async function ClubHome(props: { params: Promise<{ clubSlug: stri
       `/public/clubs/${encodeURIComponent(site.slug)}/tournament-highlights`,
     ).catch(() => null),
   ]);
-  return <ClubSiteContent document={site.document} slug={site.slug} trophies={awards?.trophies ?? []} tournamentHighlights={tournaments?.highlights ?? []} />;
+  const initialMinute = site.document.homepage_events?.length
+    ? clubMinute(new Date(), homepageTimezone(site.document.leaderboard?.timezone)) : undefined;
+  return <ClubSiteContent initialMinute={initialMinute} document={site.document} slug={site.slug} trophies={awards?.trophies ?? []} tournamentHighlights={tournaments?.highlights ?? []} />;
 }
