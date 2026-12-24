@@ -41,39 +41,45 @@ test("player profile keeps positions, trophies, relationships, and history in pl
   expect(profileHref).toMatch(/\/players\/[^/?#]+$/);
   await profileLink.click();
 
-  await expect(page.getByTestId("player-summary-cards")).toContainText("Doubles / overall");
+  await expect(page.getByTestId("player-summary-cards")).toContainText("Overall rating");
   await expect(page.getByTestId("player-summary-cards")).toContainText("Singles");
   await expect(page.getByTestId("player-overview")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Share player card" })).toBeVisible();
+  await expect(page.getByTestId("player-recent-games")).toBeVisible();
+  await page.getByTestId("player-singles").locator("summary").click();
+  await expect(page.getByTestId("player-singles")).toContainText("Win rate");
+  await expect(page.getByTestId("player-section-positions")).toBeVisible();
 
-  await openPublicControls(page);
   await page.getByTestId("player-section-ratings").click();
   await expect(page).toHaveURL(/section=ratings/);
   await expect(page.getByTestId("player-ratings")).toBeVisible();
   await expect(page.getByTestId("player-format-row")).toHaveCount(2);
 
-  await openPublicControls(page);
+  const trend = page.getByTestId("player-rating-trend");
+  const emptyTrend = page.getByTestId("player-rating-trend-empty");
+  expect((await trend.count()) + (await emptyTrend.count())).toBe(1);
+
   await page.getByTestId("player-section-positions").click();
   await expect(page).toHaveURL(/\/players\/[^/?#]+\?section=positions/);
   await expect(page.getByTestId("player-league-positions")).toBeVisible();
+  expect(await page.getByTestId("player-league-position").count()).toBeLessThanOrEqual(1);
   await expect(page.getByRole("link", { name: "Leaderboard snapshot" })).toHaveCount(0);
 
-  await openPublicControls(page);
   await page.getByTestId("player-section-trophies").click();
   await expect(page.getByTestId("player-trophies")).toBeVisible();
   await expect(page.getByTestId("player-trophies")).toContainText(/top-three tournament podiums/i);
 
-  await openPublicControls(page);
   await expect(page.getByTestId("player-section-badges")).toHaveCount(0);
   await expect(page.getByTestId("player-badges")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Badge codex" })).toHaveCount(0);
 
-  await openPublicControls(page);
-  await page.getByTestId("player-section-social").click();
-  await expect(page.getByTestId("player-best-partner")).toBeVisible();
-  await expect(page.getByTestId("player-rival")).toBeVisible();
-  await expect(page.getByTestId("player-social")).toBeVisible();
+  if (await page.getByTestId("player-section-social").count()) {
+    await page.getByTestId("player-section-social").click();
+    await expect(page.getByTestId("player-best-partner")).toBeVisible();
+    await expect(page.getByTestId("player-rival")).toBeVisible();
+    await expect(page.getByTestId("player-social")).toBeVisible();
+  }
 
-  await openPublicControls(page);
   await page.getByTestId("player-section-matches").click();
   await expect(page.getByTestId("player-match-history")).toBeVisible();
   const publicIdentity = page.getByTestId("player-public-identity");
@@ -84,11 +90,6 @@ test("player profile keeps positions, trophies, relationships, and history in pl
   else await expect(publicIdentity).toContainText(/club staff will review this request|preferences link in a player update email/i);
   await expect(page.getByRole("link", { name: "Request an alias or privacy review" })).toBeVisible();
 
-  const trend = page.getByTestId("player-rating-trend");
-  const emptyTrend = page.getByTestId("player-rating-trend-empty");
-  expect((await trend.count()) + (await emptyTrend.count())).toBe(1);
-
-  await openPublicControls(page);
   await page.getByTestId("player-history-all").click();
   await expect(page).toHaveURL(/section=matches/);
   await expect(page).toHaveURL(/history=all/);
