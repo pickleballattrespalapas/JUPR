@@ -1028,8 +1028,14 @@ def _compile_four_player_team_roster(
             continue
         members_by_team[str(member.get("team_id") or "")].append(member)
 
-    invited_registration_ids: set[str] = set()
-    invited_emails: set[str] = set()
+    # A pending spot is a display association only. Keep the selection out
+    # of the competition team's members, source IDs and capacity calculations.
+    registrations_by_email: dict[str, set[str]] = defaultdict(set)
+    for registration in registration_aliases.values():
+        email = _normalize_email(registration.get("email"))
+        if email and str(registration.get("id")) in selection_by_registration:
+            registrations_by_email[email].add(str(registration["id"]))
+    invited_spots: dict[str, list[tuple[str, int]]] = defaultdict(list)
     represented_selection_ids: set[str] = set()
     active_team_statuses = {
         "FORMING",
@@ -1070,15 +1076,17 @@ def _compile_four_player_team_roster(
 
         for member in durable_members:
             member_status = str(member.get("status") or "").upper()
-            if member_status == "INVITED":
-                if member.get("slot") in TEAM_SLOTS:
-                    invited_names.append(str(member.get("display_name_snapshot") or ""))
+            if member_status == "INVITED" and member.get("slot") in TEAM_SLOTS:
+                spot = (team_id, len(invited_names))
+                invited_names.append(str(member.get("display_name_snapshot") or ""))
                 invitee_id = str(member.get("registration_id") or "")
                 if invitee_id:
                     registration = registration_aliases.get(invitee_id, {})
-                    invited_registration_ids.add(str(registration.get("id") or invitee_id))
+                    invited_spots[str(registration.get("id") or invitee_id)].append(spot)
                 elif member.get("invited_email"):
-                    invited_emails.add(_normalize_email(member["invited_email"]))
+                    matches = registrations_by_email.get(_normalize_email(member["invited_email"]), set())
+                    if len(matches) == 1:
+                        invited_spots[next(iter(matches))].append(spot)
             if member_status != "ACCEPTED":
                 continue
             registration_id = str(member.get("registration_id") or "")
@@ -1249,14 +1257,16 @@ def _compile_four_player_team_roster(
         registration = registration_aliases.get(
             str(selection.get("registration_id") or ""), {}
         )
+        spots = invited_spots.get(str(registration.get("id") or ""), [])
+        player_label = registration.get("display_name") or registration.get("email") or "A player"
+        event_label = event.get("label") or "a four-player event"
         issues.append(
             _issue(
                 str(tournament_id),
-                "FOUR_PLAYER_TEAM_SETUP_REQUIRED",
+                "FOUR_PLAYER_TEAM_INVITATION_PENDING" if spots else "FOUR_PLAYER_TEAM_SETUP_REQUIRED",
                 "blocker",
-                f"{registration.get('display_name') or registration.get('email') or 'A captain'} "
-                f"selected {event.get('label') or 'a four-player event'} but "
-                "does not have a durable team setup.",
+                (f"{player_label} has a pending team invitation for {event_label}."
+                 if spots else f"{player_label} selected {event_label} but does not have a team yet."),
                 registration_id=str(registration.get("id") or "") or None,
                 selection_id=selection_id or None,
                 event_option_id=event_id,
@@ -1272,10 +1282,8 @@ def _compile_four_player_team_roster(
                 "event_label": str(event.get("label") or ""),
                 "status": "REVIEW",
                 "entry_type": "four_player_team_setup_required",
-                "team_invitation_pending": (
-                    str(registration.get("id") or "") in invited_registration_ids
-                    or _normalize_email(registration.get("email")) in invited_emails
-                ),
+                "team_invitation_pending": bool(spots),
+                "pending_team_spot": spots[0] if len(spots) == 1 else None,
                 "members": [_to_member_from_registration(registration, selection)],
                 **_entry_identity(selection, registration),
                 "submitted_at": registration.get("submitted_at"),

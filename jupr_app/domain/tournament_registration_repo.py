@@ -4093,7 +4093,8 @@ def build_public_tournament_roster_state(
     for roster in state.get("event_rosters", []):
         event_option_id = str(roster.get("event_option_id") or "")
         event_option = event_lookup.get(event_option_id) or {}
-        event_rows: list[dict[str, Any]] = []
+        event_rows: list[tuple[dict[str, Any], tuple[str, int] | None]] = []
+        invited_spots: dict[tuple[str, int], dict[str, Any]] = {}
 
         for entry in roster.get("entries", []):
             source_members = [member or {} for member in (entry.get("members") or [])]
@@ -4173,14 +4174,15 @@ def build_public_tournament_roster_state(
             if entry.get("entry_type") == "four_player_team":
                 event_row["team_name"] = _public_note(entry.get("team_name"))
                 event_row["open_team_slots"] = entry.get("open_team_slots") or []
-                # Invitations are display-only. Never publish invitation records
-                # or count them as players, even if an invitee also signed up solo.
+                # Only the sanitized snapshot is public until a player registers.
                 event_row["invited_team_members"] = [
                     {"display_name": _public_display_name(name) if "@" not in name else "Player"}
                     for name in entry.get("invited_team_names") or []
                 ]
-            registrations_by_event.append(event_row)
-            event_rows.append(event_row)
+                for index, invitee in enumerate(event_row["invited_team_members"]):
+                    invited_spots[(entry["four_player_team_id"], index)] = invitee
+            spot = entry.get("pending_team_spot") if status == "TEAM_INVITATION_PENDING" else None
+            event_rows.append((event_row, spot))
             if status in {"CONFIRMED", "ADMIN_CONFIRMED"}:
                 confirmed_teams.append(event_row)
             elif status == "PENDING_PARTNER_REQUEST":
@@ -4222,6 +4224,14 @@ def build_public_tournament_roster_state(
                 ):
                     players_needing_partners.append(dict(needs_partner_row))
                     partner_board_entries.append(dict(needs_partner_row))
+
+        # Resolve after counting so row order cannot change totals. Never hide
+        # an ambiguous entry or one whose team could not be rendered.
+        for row, spot in event_rows:
+            if spot in invited_spots and len(row["members"]) == 1:
+                invited_spots[spot].update(row["members"][0])
+            else:
+                registrations_by_event.append(row)
 
     unique_partner_player_keys: set[tuple[str, str]] = set()
     for index, row in enumerate(players_needing_partners):

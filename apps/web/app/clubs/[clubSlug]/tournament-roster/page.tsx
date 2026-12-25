@@ -98,6 +98,12 @@ function statusLabel(entry: PublicTournamentRosterEntry): string {
   return "Under review";
 }
 
+function statusFilters(entry: PublicTournamentRosterEntry): string[] {
+  const labels = [statusLabel(entry)];
+  if (entry.invited_team_members?.some(member => member.event_entry_key)) labels.push("Team invitation pending");
+  return labels;
+}
+
 function statusStyle(status: string) {
   if (status === "Registered") {
     return { background: "#dcfce7", borderColor: "#86efac", color: "#166534" };
@@ -177,7 +183,7 @@ export default async function TournamentRosterPage(props: Props) {
     const dayOk = !selectedDay || entry.event_day_label === selectedDay;
     const eventOk = !selectedEvent || entry.event_family === selectedEvent;
     const divisionOk = !selectedDivision || entry.division === selectedDivision;
-    const statusOk = selectedStatus === "all" || statusLabel(entry) === selectedStatus;
+    const statusOk = selectedStatus === "all" || statusFilters(entry).includes(selectedStatus);
     return dayOk && eventOk && divisionOk && statusOk;
   });
   const groupedEntries = filteredEntries.reduce<
@@ -191,7 +197,7 @@ export default async function TournamentRosterPage(props: Props) {
   const dayChoices = orderedChoices(entries.map((entry) => entry.event_day_label));
   const eventChoices = orderedChoices(entries.map((entry) => entry.event_family));
   const divisionChoices = orderedChoices(entries.map((entry) => entry.division));
-  const statusChoices = orderedChoices(entries.map(statusLabel));
+  const statusChoices = orderedChoices(entries.flatMap(statusFilters));
   const query = selectedQuery(tournament.id, settings?.registration_slug);
   const queryPrefix = query ? `?${query}` : "";
 
@@ -412,8 +418,10 @@ export default async function TournamentRosterPage(props: Props) {
                         ))}
                         {invited.map((member, memberIndex) => (
                           <li key={`invited-${memberIndex}`}>
-                            {member.display_name}
-                            <span style={{ color: "#92400e", fontWeight: 600 }}> · Invitation pending</span>
+                            {memberLabel(member)}
+                            <span style={{ color: "#92400e", fontWeight: 600 }}>
+                              {member.event_entry_key ? " · Registered · Acceptance pending" : " · Invitation pending"}
+                            </span>
                           </li>
                         ))}
                       </ul>
