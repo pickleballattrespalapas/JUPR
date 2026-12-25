@@ -106,6 +106,7 @@ class PublicTournamentRegistrationWithdrawalRequest(BaseModel):
 
 class PublicTournamentRegistrationProfileResolutionRequest(BaseModel):
     attempt_id: str | None = Field(default=None, max_length=36)
+    team_invitation_member_id: str | None = Field(default=None, max_length=120)
     tournament_id: str | None = None
     registration_slug: str | None = None
     first_name: str

@@ -75,7 +75,14 @@ recovery.events[0] = { ...recovery.events[0], setup_state: "COMPLETE", team: { i
 act(() => { renderer = create(React.createElement(Recovery, props)); });
 assert.equal(renderer.root.findAllByType("details").length, 0);
 assert.match(JSON.stringify(renderer.toJSON()), /Assigned Team/);
+assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Open the original team invitation/);
 assert.equal(renderer.root.findAllByProps({ "data-testid": "team-placement-pending" }).length, 0);
+act(() => renderer.unmount());
+recovery.events[0].setup_state = "INVITATION_PENDING";
+recovery.events[0].team.members[0].status = "INVITED";
+act(() => { renderer = create(React.createElement(Recovery, props)); });
+assert.match(JSON.stringify(renderer.toJSON()), /Open the original team invitation email/);
+assert.equal(renderer.root.findAllByType("details").length, 0);
 act(() => renderer.unmount());
 console.log("Tournament solo placement and confirmation passed");
 

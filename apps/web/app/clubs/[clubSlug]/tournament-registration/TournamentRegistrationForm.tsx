@@ -55,6 +55,13 @@ type TournamentRegistrationFormProps = {
   events: PublicRegistrationEvent[];
   commerce?: TournamentCommerceCatalog | null;
   overview?: ReactNode;
+  teamInvitation?: {
+    eventId: string;
+    memberId: string;
+    teamName: string;
+    onSaved: (confirmationPath: string) => void;
+    onBack: () => void;
+  };
 };
 
 type ContactState = {
@@ -207,12 +214,13 @@ export default function TournamentRegistrationForm({
   days,
   events,
   commerce,
-  overview
+  overview,
+  teamInvitation
 }: TournamentRegistrationFormProps) {
   const formRef = useRef<HTMLDivElement>(null);
   const partnerInvitation = usePartnerInvitationRegistration(clubSlug);
   const invitedEventId = partnerInvitation.invitation?.registration_prefill?.event_option_id;
-  const [mode, setMode] = useState<"choose" | "new" | "edit" | "recovery">("choose");
+  const [mode, setMode] = useState<"choose" | "new" | "edit" | "recovery">(teamInvitation ? "new" : "choose");
   // Confirmation emails/pages already link to this anchor. Open the same
   // recovery form used by the chooser instead of rendering a second form.
   useEffect(() => {
@@ -268,6 +276,9 @@ export default function TournamentRegistrationForm({
     Record<string, TeamRegistrationDraft>
   >({});
   const [teamEntryModes, setTeamEntryModes] = useState<Record<string, "team" | "solo">>({});
+  const invitedTeamEvents = resolution?.invited_team_event_ids || [];
+  const isTeamInvite = (id: string) => invitedTeamEvents.includes(id);
+  const createsTeam = (id: string) => !isTeamInvite(id) && teamEntryModes[id] !== "solo";
   const [savedRegistration, setSavedRegistration] = useState<{
     registrationId: string;
     confirmationToken: string;
@@ -280,7 +291,7 @@ export default function TournamentRegistrationForm({
     name: `${contact.firstName} ${contact.lastName}`.trim(), email: contact.email, error,
     completed: Boolean(savedRegistration || recovery),
     selections: selectedIds.map(id => ({ event_option_id: id,
-      partner_mode: teamDrafts[id] ? (teamEntryModes[id] === "solo" ? "NEEDS_PARTNER" : "NONE") : partnerDetails[id]?.mode,
+      partner_mode: isTeamInvite(id) ? "NONE" : teamDrafts[id] ? (teamEntryModes[id] === "solo" ? "NEEDS_PARTNER" : "NONE") : partnerDetails[id]?.mode,
       partner_name: partnerDetails[id]?.name,
       same_email_as_player: Boolean(partnerDetails[id]?.email && partnerDetails[id].email.trim().toLowerCase() === contact.email.trim().toLowerCase()) }))
   });
@@ -448,6 +459,11 @@ export default function TournamentRegistrationForm({
   function toggleEvent(eventId: string, checked: boolean) {
     const nextEvent = eventById.get(eventId);
     if (!nextEvent) return;
+    if (teamInvitation && eventId !== teamInvitation.eventId &&
+        publicEventFamilyKey(nextEvent) === publicEventFamilyKey(eventById.get(teamInvitation.eventId)!)) {
+      setError("This invitation is for a different division. Go back to your invitation to change plans.");
+      return;
+    }
     setSelectedIds((current) => {
       if (!checked) return current.filter((id) => id !== eventId);
       const sameFamily = current.filter((id) => {
@@ -493,6 +509,7 @@ export default function TournamentRegistrationForm({
     try {
       const response = await resolveClubTournamentRegistrationProfile(clubSlug, {
         attempt_id: attemptId,
+        team_invitation_member_id: teamInvitation?.memberId,
         tournament_id: tournamentId,
         registration_slug: registrationSlug || null,
         first_name: contact.firstName,
@@ -518,6 +535,10 @@ export default function TournamentRegistrationForm({
         setMode("edit");
         setError(response.data.status === "closed"
           ? response.data.registration_closed_reason || "Registration is closed." : null);
+        return;
+      }
+      if (teamInvitation && !response.data.invited_team_event_ids?.includes(teamInvitation.eventId)) {
+        setError("Use the email that received this invitation. If it’s correct, reopen the latest invitation or contact the organizer.");
         return;
       }
       const fullName = `${contact.firstName.trim()} ${contact.lastName.trim()}`.trim();
@@ -569,6 +590,7 @@ export default function TournamentRegistrationForm({
   }
 
   function validateSelections(): string | null {
+    if (teamInvitation && !selectedIds.includes(teamInvitation.eventId)) return "Your invited division is required.";
     if (!selectedIds.length) return "Select at least one event.";
     for (const id of selectedIds) {
       const event = eventById.get(id);
@@ -582,7 +604,7 @@ export default function TournamentRegistrationForm({
         String(event.competition_format || "").toUpperCase() ===
         "FOUR_PLAYER_TEAM"
       ) {
-        if (teamEntryModes[id] === "solo") continue;
+        if (!createsTeam(id)) continue;
         const teamError = validateTeamRegistrationDraft(
           teamDrafts[id],
           contact.email,
@@ -658,7 +680,13 @@ export default function TournamentRegistrationForm({
     }
     const eligibleIds = new Set(eligibleEvents.map((event) => event.id));
     const nextSelectedIds = selectedIds.filter((id) => eligibleIds.has(id));
-    if (nextSelectedIds.length !== selectedIds.length) {
+    if (teamInvitation && !eligibleIds.has(teamInvitation.eventId)) {
+      setError("Your invited division isn’t available for this profile. Check your details or contact the organizer.");
+      return;
+    }
+    const matching = invitedTeamEvents.filter(id => eligibleIds.has(id));
+    if (matching.length === 1 && !nextSelectedIds.length) nextSelectedIds.push(matching[0]);
+    if (nextSelectedIds.join() !== selectedIds.join()) {
       setSelectedIds(nextSelectedIds);
       setCommerceQuote(null);
     }
@@ -688,7 +716,7 @@ export default function TournamentRegistrationForm({
         String(event.competition_format || "").toUpperCase() ===
         "FOUR_PLAYER_TEAM";
       const partner = teamFormat
-        ? { ...emptyPartnerState(event), mode: teamEntryModes[eventId] === "solo" ? "NEEDS_PARTNER" as const : "NONE" as const }
+        ? { ...emptyPartnerState(event), mode: !isTeamInvite(eventId) && teamEntryModes[eventId] === "solo" ? "NEEDS_PARTNER" as const : "NONE" as const }
         : partnerDetails[eventId] || emptyPartnerState(event);
       return {
         event_option_id: eventId,
@@ -845,7 +873,7 @@ export default function TournamentRegistrationForm({
 
     const completedTeamEvents = new Set(createdTeamEventIds);
     for (const teamEvent of selectedTeamEvents) {
-      if (teamEntryModes[teamEvent.id] === "solo") continue;
+      if (!createsTeam(teamEvent.id)) continue;
       if (completedTeamEvents.has(teamEvent.id)) continue;
       const draft = teamDrafts[teamEvent.id];
       const teamResponse = await createPublicFourPlayerTeam(clubSlug, {
@@ -874,7 +902,8 @@ export default function TournamentRegistrationForm({
     }
     setPending(false);
 
-    window.location.href = confirmationPath(saved);
+    if (teamInvitation) teamInvitation.onSaved(confirmationPath(saved));
+    else window.location.href = confirmationPath(saved);
   }
 
   const formContent = mode === "choose" ? (
@@ -1032,10 +1061,18 @@ export default function TournamentRegistrationForm({
                   return (
                     <article key={eventOption.id} style={{ border: "1px solid #e2e8f0", borderRadius: "12px", padding: "0.75rem", background: selected ? "#f8fafc" : "white" }}>
                       <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
-                        <input type="checkbox" aria-label={`${eventOption.event_family_label} ${eventOption.division_name}`} checked={selected} disabled={eventOption.id === invitedEventId} onChange={(event) => toggleEvent(eventOption.id, event.target.checked)} />
+                        <input type="checkbox" aria-label={`${eventOption.event_family_label} ${eventOption.division_name}`} checked={selected} disabled={eventOption.id === invitedEventId || eventOption.id === teamInvitation?.eventId} onChange={(event) => toggleEvent(eventOption.id, event.target.checked)} />
                         <span><strong>{publicTournamentEventLabel(eventOption.event_family_label, eventOption.division_name)}</strong><br /><span style={{ color: "#64748b" }}>{scheduledDaysLabel(eventOption, daysById) || "Schedule TBD"}<br />{eventMeta(eventOption)}</span></span>
                       </label>
                       {genderNotice ? <p role="status" style={{ color: "#92400e" }}>{genderNotice}</p> : null}
+                      {isTeamInvite(eventOption.id) && (
+                        <p style={{ color: "#166534" }}>
+                          {teamInvitation ? `You’re invited to join ${teamInvitation.teamName}.` : "You have a team invitation for this division."}
+                          {selected && (teamInvitation
+                            ? " Submit your registration, then accept or decline here."
+                            : " After registering, open your team invitation email to accept or decline.")}
+                        </p>
+                      )}
                       {selected && eventOption.id === invitedEventId ? <p>Partner: <strong>{partnerInvitation.invitation?.target_name}</strong>. PCS will add your partner automatically after registration.</p> : null}
                       {selected && eventOption.id !== invitedEventId &&
                       eventOption.partner_required &&
@@ -1076,7 +1113,7 @@ export default function TournamentRegistrationForm({
           {!eligibleEvents.length ? (
             <p>{selectableEvents.length ? "No available divisions match your age and skill level." : "No events are open for registration."}</p>
           ) : null}
-          {selectedTeamEvents.map((teamEvent) => (
+          {selectedTeamEvents.filter(event => !isTeamInvite(event.id)).map((teamEvent) => (
             <section key={teamEvent.id} style={{ ...cardStyle, marginTop: "1rem" }} data-testid="four-player-entry-plan">
               <h3 style={{ marginTop: 0 }}>{publicTournamentEventLabel(teamEvent.event_family_label, teamEvent.division_name)}</h3>
               <label>
@@ -1144,7 +1181,9 @@ export default function TournamentRegistrationForm({
               const entryLabel =
                 String(event.competition_format || "").toUpperCase() ===
                 "FOUR_PLAYER_TEAM"
-                  ? teamEntryModes[id] === "solo" ? "Individual signup · Needs a team" : teamRegistrationSummary(teamDraft)
+                  ? isTeamInvite(id)
+                    ? `${teamInvitation?.teamName || "Team invitation"} · Accept after registration`
+                    : teamEntryModes[id] === "solo" ? "Individual signup · Needs a team" : teamRegistrationSummary(teamDraft)
                   : id === invitedEventId ? `Partner: ${partnerInvitation.invitation?.target_name} (automatic pairing)` : event.partner_required
                 ? partner.mode === "HAS_PARTNER" ? `Partner: ${partner.name}` : "Needs partner"
                 : isDoublesEvent(event) ? "Registered as an individual" : "Singles";
@@ -1194,7 +1233,7 @@ export default function TournamentRegistrationForm({
 
       {error ? <p role="alert" style={{ color: "#b91c1c", margin: 0 }}>{error}</p> : null}
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-        {step > 1 ? <button type="button" disabled={Boolean(savedRegistration)} onClick={() => { setError(null); setStep((current) => current - 1); }} style={secondaryButtonStyle}>Back</button> : <button type="button" onClick={() => resetWizard("choose")} style={secondaryButtonStyle}>Back</button>}
+        {step > 1 ? <button type="button" disabled={Boolean(savedRegistration) || pending} onClick={() => { setError(null); setStep((current) => current - 1); }} style={secondaryButtonStyle}>Back</button> : <button type="button" onClick={teamInvitation?.onBack ?? (() => resetWizard("choose"))} style={secondaryButtonStyle}>Back</button>}
         {step === 1 ? <button type="button" onClick={resolveProfile} disabled={pending} style={primaryButtonStyle}>{pending ? "Checking…" : "Continue"}</button> : null}
         {step === 2 ? <button type="button" onClick={advanceFromProfile} style={primaryButtonStyle}>Continue to events</button> : null}
         {step === 3 ? <button type="button" onClick={advanceFromEvents} style={primaryButtonStyle}>Review registration</button> : null}

@@ -95,6 +95,7 @@ export type PublicRegistrationPlayer = {
 
 export type PublicRegistrationProfileResolutionPayload = {
   attempt_id?: string;
+  team_invitation_member_id?: string;
   tournament_id?: string | null;
   registration_slug?: string | null;
   first_name: string;
@@ -113,6 +114,7 @@ export type PublicRegistrationProfileResolutionResponse = {
   registration_open: boolean;
   registration_closed_reason?: string | null;
   masked_email: string;
+  invited_team_event_ids?: string[];
   profile_match_kind: "email_exact" | "name_exact" | "name_partial" | "none";
   profile_candidates: PublicRegistrationPlayer[];
   profile_policy: {
@@ -166,7 +168,7 @@ export type PublicTournamentRosterEntry = {
   status?: string | null;
   entry_type?: string | null;
   members: PublicTournamentRosterMember[];
-  invited_team_members?: { display_name: string }[];
+  invited_team_members?: PublicTournamentRosterMember[];
   team_name?: string | null;
   open_team_slots?: string[];
   combined_rating?: number | null;
