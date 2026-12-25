@@ -1258,14 +1258,15 @@ def _compile_four_player_team_roster(
             str(selection.get("registration_id") or ""), {}
         )
         spots = invited_spots.get(str(registration.get("id") or ""), [])
+        player_label = registration.get("display_name") or registration.get("email") or "A player"
+        event_label = event.get("label") or "a four-player event"
         issues.append(
             _issue(
                 str(tournament_id),
-                "FOUR_PLAYER_TEAM_SETUP_REQUIRED",
+                "FOUR_PLAYER_TEAM_INVITATION_PENDING" if spots else "FOUR_PLAYER_TEAM_SETUP_REQUIRED",
                 "blocker",
-                f"{registration.get('display_name') or registration.get('email') or 'A captain'} "
-                f"selected {event.get('label') or 'a four-player event'} but "
-                "does not have a durable team setup.",
+                (f"{player_label} has a pending team invitation for {event_label}."
+                 if spots else f"{player_label} selected {event_label} but does not have a team yet."),
                 registration_id=str(registration.get("id") or "") or None,
                 selection_id=selection_id or None,
                 event_option_id=event_id,

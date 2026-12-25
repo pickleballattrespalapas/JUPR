@@ -187,10 +187,11 @@ test("direct signup recognizes a pending invitation without creating a second te
   expect(writes).toEqual(["/clubs/fixture/tournament-registration"]);
 });
 
-for (const action of ["ACCEPT", "DECLINE"] as const) {
-  test(`invited player can ${action.toLowerCase()} a team spot`, async ({ page, context }) => {
+for (const scenario of ["signup", "returning", "decline"] as const) {
+  const action = scenario === "decline" ? "DECLINE" : "ACCEPT";
+  test(`invited player can ${action.toLowerCase()} a team spot (${scenario})`, async ({ page, context }) => {
     const token = "fixture-invitation-private-token";
-    let registered = action === "DECLINE";
+    let registered = scenario !== "signup";
     const responses: string[] = [];
     await context.route("**/clubs/fixture/tournaments/t1/sponsors", route =>
       route.fulfill({ json: { tournament_id: "t1", sponsors: [] } })
@@ -246,7 +247,7 @@ for (const action of ["ACCEPT", "DECLINE"] as const) {
       await enterRegistrant(page, true);
       await page.getByLabel("Email", { exact: true }).fill("wrong@example.invalid");
       await page.getByRole("button", { name: "Continue", exact: true }).click();
-      await expect(page.getByRole("alert")).toContainText("Use the email that received this invitation");
+      await expect(page.getByRole("alert").filter({ hasText: "Use the email that received this invitation" })).toBeVisible();
       await page.getByLabel("Email", { exact: true }).fill("fixture@example.invalid");
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       await page.getByRole("button", { name: "Continue to events" }).click();
@@ -262,6 +263,9 @@ for (const action of ["ACCEPT", "DECLINE"] as const) {
       await expect(page.getByRole("button", { name: "Accept invitation" })).toBeVisible();
       expect(responses).toEqual([]);
       expect(context.pages()).toHaveLength(1);
+    } else {
+      await expect(page.getByRole("button", { name: "Register for this tournament" })).toHaveCount(0);
+      await expect(page.getByText(/You’re registered for Mixed 5.0/)).toBeVisible();
     }
     await page.getByRole("button", { name: action === "ACCEPT" ? "Accept invitation" : "Decline", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(action === "ACCEPT" ? "You joined the team" : "You declined");

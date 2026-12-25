@@ -10,6 +10,7 @@ from jupr_app.services.public_tournament_registration_service import (
 )
 from jupr_app.services.public_tournament_roster_service import build_public_tournament_roster_page
 from jupr_app.domain.tournament_partner_service import accept_partner_request, create_partner_request
+from jupr_app.domain.tournament_registration_repo import build_registration_state
 from tests.test_public_tournament_registration_service import FakeSupabase, fake_storage
 
 
@@ -257,7 +258,6 @@ def test_public_tournament_roster_reports_missing_schema() -> None:
     ("REVIEW", "Review"), ("PENDING", "Review"), ("UNKNOWN", "Review"),
 ])
 def test_solo_four_player_roster_distinguishes_team_placement_from_review(registration_status, expected):
-    from jupr_app.domain.tournament_registration_repo import build_registration_state
 
     storage = fake_storage()
     storage["tournament_event_options"][0].update(
@@ -344,6 +344,15 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
     assert registered["display_name"] == "Registered Invitee"
     assert registered["event_entry_key"].startswith("tr_")
     assert set(registered) == {"display_name", "event_entry_key", "age_bracket", "skill"}
+    compiled = build_registration_state(
+        supabase, storage["tournaments"][0], storage["tournament_registration_settings"][0],
+        storage["tournament_registration_days"], storage["tournament_event_options"],
+    )
+    assert any(issue["issue_type"] == "FOUR_PLAYER_TEAM_INVITATION_PENDING"
+               and issue["registration_id"] == "invited" for issue in compiled["issues"])
+    competition_team = next(row for row in compiled["event_rosters"][0]["entries"] if row.get("team_name"))
+    assert competition_team["source_registration_ids"] == ["captain"]
+    assert competition_team["source_selection_ids"] == ["selection-captain"]
     for private in ("Declined Player", "Captain Snapshot", "@example.invalid", "private-token"):
         assert private not in json.dumps(state)
 
