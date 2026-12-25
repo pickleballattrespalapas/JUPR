@@ -191,6 +191,7 @@ def test_valid_invitation_guides_a_first_time_player_to_the_right_division(monke
     first_visit = resolve()
     assert first_visit["registration"] is None
     assert first_visit["invitation"]["event_label"] == "Mixed 3.5"
+    assert first_visit["invitation"]["event_option_id"] == "mixed-35"
     assert "new@example.test" not in str(first_visit)
     tables["tournament_registrations"].append({
         "id": "r1", "tournament_id": "t1", "email": "NEW@example.test",
@@ -240,7 +241,8 @@ def test_solo_confirmation_follows_assignment_without_exposing_other_teams(monke
         member["status"] = status
         assert state()["setup_state"] == "NEEDS_TEAM"
     member.update(status="INVITED", registration_id=None, invited_email=" SOLO@example.invalid ")
-    assert state()["setup_state"] == "COMPLETE"
+    assert state()["setup_state"] == "INVITATION_PENDING"
+    assert state()["team"]["name"] == "Assigned Team"
     member["registration_id"] = "another-registration"
     assert state()["setup_state"] == "NEEDS_TEAM", "Email cannot override an existing registration link"
     member["registration_id"] = "solo"

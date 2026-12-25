@@ -222,6 +222,11 @@ export default function FourPlayerTeamSetupRecovery({
               {team ? (
                 <>
                   <p><strong>{team.name}</strong> · {teamStatusLabel(team.status)}</p>
+                  {event.setup_state === "INVITATION_PENDING" ? (
+                    <p role="status" style={{ color: "#92400e" }}>
+                      You’re registered. Open the original team invitation email and choose “Accept invitation” to join {team.name}. You don’t need to register again.
+                    </p>
+                  ) : null}
                   <ul>
                     {TEAM_SLOTS.map((slot) => {
                       const member = team.members.find((player) =>

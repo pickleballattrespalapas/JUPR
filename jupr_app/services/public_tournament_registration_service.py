@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from jupr_app.domain.player_visibility import is_merged_player
+from jupr_app.domain.tournament_four_player_team import TEAM_SLOTS
 from jupr_app.domain.tournament_public_references import (
     build_public_tournament_reference,
     public_tournament_reference_matches,
@@ -878,6 +879,47 @@ def build_public_tournament_registration_page(
     }
 
 
+def _invited_team_events(
+    supabase: Any, tournament_id: str, events: list[dict[str, Any]],
+    *, email: str, name: str, member_id: str,
+) -> list[str]:
+    """Suggest public divisions only. This lookup grants no membership or access."""
+    selectable = {
+        event["id"] for event in events
+        if event.get("selectable") and event.get("competition_format") == "FOUR_PLAYER_TEAM"
+    }
+    if not selectable:
+        return []
+    pending = _safe_rows(
+        supabase.table("tournament_four_player_team_members")
+        .select("id,team_id,event_option_id,slot,registration_id,invited_email,display_name_snapshot")
+        .eq("tournament_id", tournament_id).eq("status", "INVITED").execute()
+    )
+    # The private link identifies a specific slot even if the captain used a
+    # nickname. Ordinary signup must also match the name, never a name alone.
+    candidates = [
+        row for row in pending
+        if row.get("event_option_id") in selectable and row.get("slot") in TEAM_SLOTS
+        and not row.get("registration_id") and _clean_email(row.get("invited_email")) == email
+        and (str(row.get("id")) == member_id if member_id else
+             _normalized_name(row.get("display_name_snapshot")) == _normalized_name(name))
+    ]
+    if not candidates:
+        return []
+    teams = _safe_rows(
+        supabase.table("tournament_four_player_teams").select("id,event_option_id,status")
+        .eq("tournament_id", tournament_id).in_("id", [row["team_id"] for row in candidates]).execute()
+    )
+    active = {
+        (team["id"], team["event_option_id"]) for team in teams
+        if team.get("status") in {"FORMING", "REVIEW_REQUIRED", "WAITLIST", "CONFIRMED", "INELIGIBLE"}
+    }
+    return sorted({
+        row["event_option_id"] for row in candidates
+        if (row["team_id"], row["event_option_id"]) in active
+    })
+
+
 def resolve_public_tournament_registration_profile(
     supabase: Any,
     *,
@@ -962,6 +1004,11 @@ def resolve_public_tournament_registration_profile(
         "masked_email": _mask_email(email),
         "profile_match_kind": match_kind,
         "profile_candidates": candidates,
+        "invited_team_event_ids": _invited_team_events(
+            supabase, tournament_id, page.get("events") or [],
+            email=email, name=f"{first_name} {last_name}",
+            member_id=_clean_text(payload.get("team_invitation_member_id"), limit=120),
+        ),
         "profile_policy": {
             "linkage": "staff_review_required",
             "public_submission_links_player": False,

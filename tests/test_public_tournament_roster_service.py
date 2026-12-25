@@ -336,10 +336,14 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
     assert team["open_team_slots"] == ["WOMAN_2"]
     assert [member["display_name"] for member in team["members"]] == ["Team Captain"]
     assert entries["Solo Player"]["status"] == "Needs Team"
-    assert entries["Registered Invitee"]["status"] == "Team Invitation Pending"
+    assert "Registered Invitee" not in entries
     assert not state["confirmed_teams"] and not state["partner_board_entries"]
     assert state["summary"]["total_players"] == state["summary"]["total_event_entries"] == 3
-    assert team["invited_team_members"] == [{"display_name": "Another Player"}, {"display_name": "Invited Player"}]
+    guest, registered = team["invited_team_members"]
+    assert guest == {"display_name": "Another Player"}
+    assert registered["display_name"] == "Registered Invitee"
+    assert registered["event_entry_key"].startswith("tr_")
+    assert set(registered) == {"display_name", "event_entry_key", "age_bracket", "skill"}
     for private in ("Declined Player", "Captain Snapshot", "@example.invalid", "private-token"):
         assert private not in json.dumps(state)
 
@@ -347,10 +351,10 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
         status="INVITED", invited_email="solo@example.invalid", display_name_snapshot="Fourth Player"
     )
     state = roster()
-    assert {row["status"] for row in state["registrations_by_event"]} == {"Awaiting teammate acceptance", "Team Invitation Pending"}
+    assert [row["status"] for row in state["registrations_by_event"]] == ["Awaiting teammate acceptance"]
     team = next(row for row in state["registrations_by_event"] if row.get("team_name"))
     assert [person["display_name"] for person in team["invited_team_members"]] == [
-        "Another Player", "Invited Player", "Fourth Player"
+        "Another Player", "Registered Invitee", "Solo Player"
     ]
     assert len(team["members"]) == 1 and state["summary"]["total_event_entries"] == 3
     assert not state["confirmed_teams"] and not state["unresolved_partner_entries"]
@@ -366,7 +370,7 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
     assert [member["display_name"] for member in team["members"]] == ["Team Captain", "Solo Player"]
     assert team["status"] == "Awaiting teammate acceptance" and len(team["invited_team_members"]) == 2
     assert "Fourth Player" not in json.dumps(state)
-    assert len(state["registrations_by_event"]) == 2
+    assert len(state["registrations_by_event"]) == 1
     assert not any(row["status"] == "Needs Team" for row in state["registrations_by_event"])
     assert not state["partner_board_entries"] and state["summary"]["total_event_entries"] == 3
 
@@ -374,7 +378,26 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
         if row["status"] == "INVITED":
             row.update(display_name_snapshot="secret@example.invalid" if row["slot"] == "MAN_2" else "+1 (555) 123-4567")
     team = next(row for row in roster()["registrations_by_event"] if row.get("team_name"))
-    assert team["invited_team_members"] == [{"display_name": "Player"}] * 2
+    assert team["invited_team_members"] == [{"display_name": "Player"}, registered]
     storage["tournament_four_player_team_members"][1].update(status="REMOVED")
     team = next(row for row in roster()["registrations_by_event"] if row.get("team_name"))
     assert len(team["invited_team_members"]) == 1 and team["status"] == "Needs Players"
+
+    invitee = storage["tournament_four_player_team_members"][2]
+    invitee.update(invited_email=" INVITED@EXAMPLE.INVALID ", display_name_snapshot="Same Name")
+    assert roster()["registrations_by_event"][0]["invited_team_members"] == [registered]
+    invitee.update(registration_id="different-registration")
+    assert len(roster()["registrations_by_event"]) == 2
+    invitee.update(registration_id="invited")
+    assert roster()["registrations_by_event"][0]["invited_team_members"] == [registered]
+    invitee.update(registration_id=None, invited_email="other@example.invalid", display_name_snapshot="Registered Invitee")
+    assert len(roster()["registrations_by_event"]) == 2, "Display names cannot identify the invitation"
+    invitee.update(invited_email="invited@example.invalid", status="DECLINED")
+    assert len(roster()["registrations_by_event"]) == 2
+    invitee.update(status="INVITED", event_option_id="different-division")
+    assert len(roster()["registrations_by_event"]) == 2
+    invitee.update(event_option_id="event1")
+    storage["tournament_four_player_team_members"][1].update(status="INVITED", invited_email="invited@example.invalid")
+    ambiguous = roster()
+    assert len(ambiguous["registrations_by_event"]) == 2
+    assert ambiguous["summary"]["total_event_entries"] == 3

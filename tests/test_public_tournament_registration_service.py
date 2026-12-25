@@ -468,6 +468,46 @@ def test_public_tournament_registration_page_is_public_safe() -> None:
     assert payload["events"][0]["scheduled_day_ids"] == ["day1", "day2"]
 
 
+def test_four_player_invitation_hint_is_scoped_and_does_not_grant_membership():
+    storage = fake_storage()
+    storage["tournament_event_options"][0].update(competition_format="FOUR_PLAYER_TEAM")
+    scope = {"tournament_id": "t1", "event_option_id": "event1"}
+    team = {**scope, "id": "team1", "status": "FORMING", "name": "Private team"}
+    member = {
+        **scope, "id": "member1", "team_id": "team1", "status": "INVITED", "slot": "WOMAN_1",
+        "invited_email": " GUEST@example.test ", "display_name_snapshot": "Guest Player",
+        "registration_id": None, "invitation_token_hash": "private-proof",
+    }
+    storage["tournament_four_player_teams"] = [team]
+    storage["tournament_four_player_team_members"] = [member]
+
+    def resolve(**changes):
+        result = resolve_public_tournament_registration_profile(
+            FakeSupabase(storage), club_id="club-1",
+            payload={"registration_slug": "tres-open", "first_name": "Guest", "last_name": "Player",
+                     "email": "guest@example.test", "age": 40, "gender": "Women", **changes},
+        )
+        for private in ("member1", "team1", "Private team", "private-proof", "guest@example.test"):
+            assert private not in str(result)
+        return result["invited_team_event_ids"]
+
+    assert resolve() == ["event1"]
+    assert resolve(email="different@example.test") == []
+    assert resolve(first_name="Nickname") == []
+    assert resolve(first_name="Nickname", team_invitation_member_id="member1") == ["event1"]
+    assert resolve(team_invitation_member_id="member1", email="other@example.test") == []
+    assert resolve(team_invitation_member_id="different-slot") == []
+    assert member["status"] == "INVITED" and member["registration_id"] is None
+    for key, value in (("tournament_id", "other"), ("event_option_id", "other"),
+                       ("registration_id", "another-player"), ("status", "DECLINED"), ("status", "REMOVED")):
+        previous = member[key]
+        member[key] = value
+        assert resolve() == []
+        member[key] = previous
+    team["status"] = "WITHDRAWN"
+    assert resolve() == []
+
+
 def test_public_profile_resolution_keeps_missing_singles_rating_blank() -> None:
     storage = fake_storage()
     storage["players"] = [
