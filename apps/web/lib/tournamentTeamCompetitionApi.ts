@@ -171,6 +171,7 @@ export type PublicFourPlayerTeamSetupRecovery = {
     team_allow_substitutes?: boolean | null;
     setup_state:
       | "COMPLETE"
+      | "INVITATION_PENDING"
       | "NEEDS_TEAM"
       | "SETUP_REQUIRED"
       | "STAFF_RECOVERY_REQUIRED";

@@ -548,8 +548,8 @@ def build_public_four_player_team_setup_recovery(
         filters=(("tournament_id", tournament_id),),
     )
     registration_email = str(registration.get("email") or "").strip().lower()
-    member_team_ids = {
-        str(member.get("team_id") or "")
+    own_memberships = {
+        str(member.get("team_id") or ""): str(member.get("status") or "").upper()
         for member in tournament_members
         if str(member.get("status") or "").upper() in {"INVITED", "ACCEPTED"}
         and (
@@ -574,7 +574,7 @@ def build_public_four_player_team_setup_recovery(
         not in {"WITHDRAWN", "CANCELLED", "CANCELED"}
         and (
             str(team.get("captain_registration_id") or "") == registration_id
-            or str(team.get("id") or "") in member_team_ids
+            or str(team.get("id") or "") in own_memberships
         )
     ]
     team_by_event: dict[str, dict[str, Any]] = {}
@@ -636,7 +636,11 @@ def build_public_four_player_team_setup_recovery(
         team = team_by_event.get(event_id)
         operation_status = operation_status_by_event.get(event_id)
         if team:
-            setup_state = "COMPLETE"
+            setup_state = (
+                "INVITATION_PENDING"
+                if own_memberships.get(str(team["id"])) == "INVITED"
+                else "COMPLETE"
+            )
         elif operation_status in {"INTENT", "RECOVERY_REQUIRED", "COMPLETED"}:
             # A committed operation without its business row is inconsistent;
             # keep the public surface fail-closed and direct staff recovery.
@@ -794,6 +798,8 @@ def build_public_team_invitation(
     _claims, tournament, team, member = _invitation_context(
         supabase, club_id=club_id, token=token
     )
+    if str(team.get("status") or "").upper() in {"CANCELLED", "CANCELED", "WITHDRAWN"}:
+        raise ValueError("Team invitation is no longer available.")
     if str(member.get("status") or "").upper() not in {"INVITED", "ACCEPTED"}:
         raise ValueError("Team invitation has already been resolved.")
     registrations = _rows(
@@ -837,6 +843,7 @@ def build_public_team_invitation(
             "status": member.get("status"),
             "invitation_version": member.get("invitation_version"),
             "invited_name": member.get("display_name_snapshot"),
+            "event_option_id": team.get("event_option_id"),
             "event_label": event.get("label"),
             "needs_event_selection": bool(registration and not selection),
         },

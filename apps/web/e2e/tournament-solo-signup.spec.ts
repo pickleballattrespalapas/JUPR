@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function enterRegistrant(page: Page) {
-  await page.getByRole("button", { name: "Start a registration", exact: true }).click();
+async function enterRegistrant(page: Page, fromInvitation = false) {
+  if (!fromInvitation) await page.getByRole("button", { name: "Start a registration", exact: true }).click();
   for (const [label, value] of [["First name", "Fixture"], ["Last name", "Player"], ["Email", "fixture@example.invalid"], ["Age", "40"]]) {
     await page.getByLabel(label, { exact: true }).fill(value);
   }
@@ -156,10 +156,43 @@ test("a returning captain invites the fourth player into the saved team", async 
   await expect(page.getByText("Invite players to open spots", { exact: true })).toHaveCount(0);
 });
 
-for (const action of ["ACCEPT", "DECLINE"] as const) {
-  test(`invited player can ${action.toLowerCase()} a team spot`, async ({ page, context }) => {
+test("direct signup recognizes a pending invitation without creating a second team", async ({ page }) => {
+  const writes: string[] = [];
+  await page.route("**/clubs/fixture/tournament-registration**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/attempts")) return route.fulfill({ status: 202, json: { accepted: true } });
+    if (path.endsWith("/profile-resolution") || path.endsWith("/partner-profile-resolution")) {
+      expect(request.postDataJSON()).not.toHaveProperty("team_invitation_member_id");
+      return route.fulfill({ json: {
+        can_start_new: true, profile_match_kind: "name_exact", invited_team_event_ids: ["team-event"],
+        profile_candidates: [{ id: "fixture-player", display_name: "Fixture Player", doubles_skill: 4.5 }],
+      } });
+    }
+    if (path.endsWith("/confirmation")) return route.fulfill({ status: 200, body: "Saved" });
+    writes.push(path);
+    expect(request.postDataJSON().selections).toMatchObject([{ event_option_id: "team-event", partner_mode: "NONE" }]);
+    return route.fulfill({ json: { ok: true, registration_id: "invited-registration", confirmation_token: "fixture-only" } });
+  });
+  await page.goto("/tournament-signup-test");
+  await enterRegistrant(page);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Continue to events" }).click();
+  await expect(page.getByRole("checkbox", { name: "Team Tournament Mixed 5.0" })).toBeChecked();
+  await expect(page.getByText(/open your team invitation email/i)).toBeVisible();
+  await expect(page.getByTestId("four-player-entry-plan")).toHaveCount(0);
+  await page.getByRole("button", { name: "Review registration" }).click();
+  await page.getByRole("checkbox", { name: /My information is correct/ }).check();
+  await page.getByRole("button", { name: "Submit registration" }).click();
+  await expect(page.getByText("Saved")).toBeVisible();
+  expect(writes).toEqual(["/clubs/fixture/tournament-registration"]);
+});
+
+for (const scenario of ["signup", "returning", "decline"] as const) {
+  const action = scenario === "decline" ? "DECLINE" : "ACCEPT";
+  test(`invited player can ${action.toLowerCase()} a team spot (${scenario})`, async ({ page, context }) => {
     const token = "fixture-invitation-private-token";
-    let registered = action === "DECLINE";
+    let registered = scenario !== "signup";
     const responses: string[] = [];
     await context.route("**/clubs/fixture/tournaments/t1/sponsors", route =>
       route.fulfill({ json: { tournament_id: "t1", sponsors: [] } })
@@ -168,7 +201,7 @@ for (const action of ["ACCEPT", "DECLINE"] as const) {
       expect(route.request().postDataJSON()).toEqual({ token });
       await route.fulfill({ json: {
         ok: true, tournament: { id: "t1", name: "Team tournament" }, team: { name: "Fixture Team" },
-        invitation: { invited_name: "Fixture Player", slot: "MAN_2", status: responses.includes("ACCEPT") ? "ACCEPTED" : "INVITED", event_label: "Mixed 5.0" },
+        invitation: { member_id: "slot1", event_option_id: "team-event", invited_name: "Fixture Player", slot: "MAN_2", status: responses.includes("ACCEPT") ? "ACCEPTED" : "INVITED", event_label: "Mixed 5.0" },
         registration: registered ? { id: "invited-registration", display_name: "Fixture Player" } : null,
       } });
     });
@@ -180,21 +213,28 @@ for (const action of ["ACCEPT", "DECLINE"] as const) {
     await context.route("**/clubs/fixture/tournament-registration**", async route => {
       const request = route.request();
       const url = new URL(request.url());
+      expect(request.postData() || "").not.toContain(token);
       if (request.method() === "GET") {
-        if (url.pathname.endsWith("/confirmation")) {
-          return route.fulfill({ status: 302, headers: { location: "/tournament-signup-test?confirmation=1" }, body: "" });
-        }
         expect(url.searchParams.get("tournament_id")).toBe("t1");
         expect(url.toString()).not.toContain(token);
-        return route.fulfill({ status: 302, headers: { location: "/tournament-signup-test" }, body: "" });
+        return route.fulfill({ json: {
+          available: true, registration_open: true, tournament: { id: "t1" },
+          days: [{ id: "day1", label: "Tournament day" }],
+          events: [{ id: "team-event", registration_day_id: "day1", label: "Mixed 5.0",
+            event_family_label: "Team Tournament", division_name: "Mixed 5.0", event_type: "MIXED_DOUBLES",
+            gender_restriction: "MIXED", skill_mode: "OPEN", competition_format: "FOUR_PLAYER_TEAM",
+            team_roster_size: 4, partner_required: true, selectable: true, price_usd: 40 }],
+        } });
       }
       if (url.pathname.endsWith("/attempts")) return route.fulfill({ status: 202, json: { accepted: true } });
-      if (url.pathname.endsWith("/profile-resolution")) return route.fulfill({ json: {
+      if (url.pathname.endsWith("/profile-resolution") || url.pathname.endsWith("/partner-profile-resolution")) return route.fulfill({ json: {
         can_start_new: true, profile_match_kind: "name_exact",
+        invited_team_event_ids: request.postDataJSON().email === "fixture@example.invalid" && request.postDataJSON().team_invitation_member_id === "slot1" ? ["team-event"] : [],
         profile_candidates: [{ id: "fixture-player", display_name: "Fixture Player", doubles_skill: 4.5 }],
       } });
       expect(url.pathname).toBe("/clubs/fixture/tournament-registration");
-      expect(request.postDataJSON().selections).toMatchObject([{ event_option_id: "team-event", partner_mode: "NEEDS_PARTNER" }]);
+      expect(request.postDataJSON().selections).toMatchObject([{ event_option_id: "team-event", partner_mode: "NONE" }]);
+      expect(registered).toBe(false);
       registered = true;
       return route.fulfill({ json: { ok: true, registration_id: "invited-registration", confirmation_token: "fixture-only" } });
     });
@@ -203,19 +243,30 @@ for (const action of ["ACCEPT", "DECLINE"] as const) {
     expect(new URL(page.url()).hash).toBe("");
     if (!registered) {
       await expect(page.getByRole("button", { name: "Accept invitation" })).toHaveCount(0);
-      const popup = page.waitForEvent("popup");
-      await page.getByRole("link", { name: /register/i }).click();
-      const signup = await popup;
-      await signup.waitForLoadState("networkidle");
-      await enterRegistrant(signup);
-      await selectTeamEvent(signup);
-      await signup.getByLabel("Mixed 5.0 team plan", { exact: true }).selectOption("solo");
-      await signup.getByRole("button", { name: "Review registration", exact: true }).click();
-      await signup.getByRole("checkbox", { name: /My information is correct/ }).check();
-      await signup.getByRole("button", { name: "Submit registration", exact: true }).click();
-      await expect(signup).toHaveURL(/tournament-signup-test\?confirmation=1/);
-      await signup.close();
-      await page.getByRole("button", { name: /check my registration/i }).click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Register for this tournament" }).click();
+      await enterRegistrant(page, true);
+      await page.getByLabel("Email", { exact: true }).fill("wrong@example.invalid");
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      await expect(page.getByRole("alert").filter({ hasText: "Use the email that received this invitation" })).toBeVisible();
+      await page.getByLabel("Email", { exact: true }).fill("fixture@example.invalid");
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      await page.getByRole("button", { name: "Continue to events" }).click();
+      const division = page.getByRole("checkbox", { name: "Team Tournament Mixed 5.0" });
+      await expect(division).toBeChecked();
+      await expect(division).toBeDisabled();
+      await expect(page.getByTestId("four-player-entry-plan")).toHaveCount(0);
+      await page.getByRole("button", { name: "Review registration" }).click();
+      await expect(page.getByText(/Fixture Team · Accept after registration/)).toBeVisible();
+      await page.getByRole("checkbox", { name: /My information is correct/ }).check();
+      await page.getByRole("button", { name: "Submit registration" }).click();
+      await expect(page.getByRole("link", { name: "View registration confirmation" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Accept invitation" })).toBeVisible();
+      expect(responses).toEqual([]);
+      expect(context.pages()).toHaveLength(1);
+    } else {
+      await expect(page.getByRole("button", { name: "Register for this tournament" })).toHaveCount(0);
+      await expect(page.getByText(/You’re registered for Mixed 5.0/)).toBeVisible();
     }
     await page.getByRole("button", { name: action === "ACCEPT" ? "Accept invitation" : "Decline", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(action === "ACCEPT" ? "You joined the team" : "You declined");
