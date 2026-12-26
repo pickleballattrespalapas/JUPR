@@ -76,36 +76,28 @@ const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   const home = text(renderToStaticMarkup(await HomePage(props({}))));
   assert.match(home, /Players 3 Individual event entries 4 Players needing partners 0/);
   const team = {
-    ...entries[0], team_name: 'Fixtures', status: 'Awaiting teammate acceptance',
-    public_entry_key: 'mixed-team', members: [member('Captain Player', 'captain')],
+    ...entries[0], event_family: 'Team Tournament', division: 'Mixed 4.0',
+    team_name: 'Fixtures', status: 'Awaiting teammate acceptance',
+    public_entry_key: 'mixed-team', members: [{ ...member('Captain Player', 'captain'), skill: 4.19, age_bracket: '50-59' }],
     invited_team_members: ['First Guest', 'Second Guest', 'Third Guest'].map(display_name => ({ display_name })),
   };
   entries.push(team);
   summary.total_event_entries = 5;
-  const teamView = async () => text(renderToStaticMarkup(await RosterPage(props({ status: 'Awaiting teammate acceptance' }))));
+  const teamView = async (filters = {}) => text(renderToStaticMarkup(await RosterPage(props({ division: 'Mixed 4.0', ...filters }))));
   const forming = await teamView();
-  assert.match(forming, /Awaiting teammate acceptance \(1\/4\)/);
-  assert.match(forming, /Showing 1 of 5 individual event entries/);
-  assert.match(forming, /Captain Player · Accepted/);
-  for (const name of ['First Guest', 'Second Guest', 'Third Guest']) assert.ok(forming.includes(name + ' · Invitation pending'));
-  assert.doesNotMatch(forming, /Sam Player|Alex Lee/);
-  team.invited_team_members[0] = { ...member('First Guest', 'guest'), skill: 4.07 };
+  assert.match(forming, /Fixtures Captain Player First Guest Second Guest Third Guest/);
+  assert.doesNotMatch(forming, /Accepted|invitation|pending|acceptance|registered|status|rating|50-59|player entries|Alex Lee|Sam Player/i);
+  assert.equal(count([team]), 1);
+  team.invited_team_members[0] = { ...member('First Guest', 'guest'), skill: 4.07, age_bracket: '60+' };
   summary.total_event_entries = 6;
-  const registered = await teamView();
-  assert.match(registered, /Awaiting teammate acceptance \(1\/4\)/);
-  assert.match(registered, /Showing 2 of 6 individual event entries/);
-  assert.match(registered, /First Guest · Rating 4.07 · Registered · Acceptance pending/);
-  assert.match(registered, /Second Guest · Invitation pending/);
-  assert.equal(registered.split('First Guest').length, 2);
-  const invitations = text(renderToStaticMarkup(await RosterPage(props({ status: 'Team invitation pending' }))));
-  assert.match(invitations, /First Guest · Rating 4.07 · Registered · Acceptance pending/);
-  assert.doesNotMatch(invitations, /Sam Player|Alex Lee/);
   assert.equal(count([team, team]), 2);
+  assert.equal(count(entries), 6);
+  assert.equal(await teamView(), forming, 'Registering does not add a card or change the public listing');
+  assert.equal(await teamView({ status: 'Team invitation pending' }), forming);
   team.members.push(member('First Guest', 'guest'));
   team.invited_team_members.shift();
-  const second = await teamView();
-  assert.match(second, /Awaiting teammate acceptance \(2\/4\)/);
-  assert.match(second, /Showing 2 of 6 individual event entries/);
-  assert.equal(second.split('First Guest').length, 2);
-  console.log('Tournament counts: individual players, per-event totals, filters, repeated rows, and pending guests passed.');
+  assert.equal(await teamView(), forming, 'Accepting does not add an acceptance badge or counter');
+  assert.equal(count(entries), 6);
+  assert.match(await teamView({ division: '4.0', event: 'Doubles' }), /Guest Player · Pending registration/);
+  console.log('Tournament counts, filters, ordinary doubles and names-only team listings passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
