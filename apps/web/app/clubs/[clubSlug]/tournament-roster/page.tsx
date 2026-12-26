@@ -2,7 +2,6 @@ import PublicTournamentSponsors from "@/components/PublicTournamentSponsors";
 import Link from "@/components/PublicClubLink";
 import { redirect } from "next/navigation";
 import PublicTournamentModuleHeader from "@/components/PublicTournamentModuleHeader";
-import { teamOpeningsLabel } from "@/lib/tournamentTeamPlacement";
 import { countIndividualEventEntries } from "@/lib/tournamentRosterCounts";
 import {
   getClubTournamentRoster,
@@ -84,31 +83,73 @@ function groupLabel(entry: PublicTournamentRosterEntry): string {
   return `${entry.event_day_label || "Day"} · ${event}`;
 }
 
+// The public API also calls a standard doubles pair a "Team". Only four-player
+// teams have invitation slots, and a division can start with just solo signups.
+function isTeamRosterEntry(entry: PublicTournamentRosterEntry): boolean {
+  return entry.invited_team_members != null || entry.open_team_slots != null || !!entry.team_name ||
+    ["needs team", "needs players", "team invitation pending", "awaiting teammate acceptance"]
+      .includes((entry.status || "").trim().toLowerCase());
+}
+
+function TeamDivision({ label, rows }: { label: string; rows: PublicTournamentRosterEntry[] }) {
+  const lists: { key: string; name: string; players: PublicTournamentRosterMember[] }[] = [];
+  const individuals: PublicTournamentRosterMember[] = [];
+  for (const entry of rows) {
+    if (entry.entry_type === "Team" || entry.team_name || entry.invited_team_members) {
+      lists.push({
+        key: entry.public_entry_key || `team-${lists.length}`,
+        name: entry.team_name || "Team",
+        players: [...entry.members, ...(entry.invited_team_members || [])]
+      });
+    } else {
+      individuals.push(...entry.members);
+    }
+  }
+  if (individuals.length) {
+    lists.push({ key: "individuals", name: "Individual players", players: individuals });
+  }
+
+  return (
+    <article style={cardStyle}>
+      <h2 style={{ margin: 0 }}>{label}</h2>
+      <div style={{
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))",
+        gap: "0.75rem",
+        marginTop: "1rem"
+      }}>
+        {lists.map(({ key, name, players }) => (
+          <section key={key} style={{
+            ...cardStyle, background: "#f8fafc", padding: "0.9rem 1rem", overflowWrap: "anywhere"
+          }}>
+            <h3 style={{ margin: 0, fontSize: "1rem" }}>{name}</h3>
+            <ul style={{ margin: "0.55rem 0 0", paddingLeft: "1.15rem", lineHeight: 1.65 }}>
+              {players.map((player, index) => (
+                <li key={player.event_entry_key || `name-${index}`}>{player.display_name}</li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </article>
+  );
+}
+
 function statusLabel(entry: PublicTournamentRosterEntry): string {
   const value = String(entry.status || "").trim().toLowerCase();
   if (value === "registered") return "Registered";
   if (value === "waitlist") return "Waitlisted";
   if (value === "needs partner") return "Needs a partner";
-  if (value === "team invitation pending") return "Team invitation pending";
-  if (value === "awaiting teammate acceptance") return "Awaiting teammate acceptance";
-  if (value === "needs players") return "Needs players";
-  if (value === "needs team") return "Needs a team";
   if (value === "pending partner request") return "Partner request pending";
   if (value === "pending registration") return "Pending registration";
   return "Under review";
-}
-
-function statusFilters(entry: PublicTournamentRosterEntry): string[] {
-  const labels = [statusLabel(entry)];
-  if (entry.invited_team_members?.some(member => member.event_entry_key)) labels.push("Team invitation pending");
-  return labels;
 }
 
 function statusStyle(status: string) {
   if (status === "Registered") {
     return { background: "#dcfce7", borderColor: "#86efac", color: "#166534" };
   }
-  if (status === "Needs a partner" || status === "Team invitation pending" || status === "Awaiting teammate acceptance" || status === "Needs players" || status === "Needs a team" || status === "Partner request pending" || status === "Pending registration") {
+  if (status === "Needs a partner" || status === "Partner request pending" || status === "Pending registration") {
     return { background: "#fef3c7", borderColor: "#fde68a", color: "#92400e" };
   }
   if (status === "Waitlisted") {
@@ -145,7 +186,6 @@ export default async function TournamentRosterPage(props: Props) {
   const selectedDay = firstParam(searchParams, "day");
   const selectedEvent = firstParam(searchParams, "event");
   const selectedDivision = firstParam(searchParams, "division");
-  const selectedStatus = firstParam(searchParams, "status") || "all";
   const { data, error, status } = await getClubTournamentRoster(params.clubSlug, {
     registrationSlug,
     tournamentId
@@ -179,11 +219,16 @@ export default async function TournamentRosterPage(props: Props) {
   const roster = data?.roster;
   const entries = roster?.registrations_by_event || [];
   const totalEventEntries = data?.summary?.total_event_entries ?? countIndividualEventEntries(entries);
+  const teamDivisions = new Set(entries.filter(isTeamRosterEntry).map(groupLabel));
+  const hasTeamDivisions = teamDivisions.size > 0;
+  // Old bookmarks may include a private workflow status. Never filter a team
+  // roster by an invisible criterion or expose it through the filter options.
+  const selectedStatus = hasTeamDivisions ? "all" : firstParam(searchParams, "status") || "all";
   const filteredEntries = entries.filter((entry) => {
     const dayOk = !selectedDay || entry.event_day_label === selectedDay;
     const eventOk = !selectedEvent || entry.event_family === selectedEvent;
     const divisionOk = !selectedDivision || entry.division === selectedDivision;
-    const statusOk = selectedStatus === "all" || statusFilters(entry).includes(selectedStatus);
+    const statusOk = selectedStatus === "all" || statusLabel(entry) === selectedStatus;
     return dayOk && eventOk && divisionOk && statusOk;
   });
   const groupedEntries = filteredEntries.reduce<
@@ -197,7 +242,13 @@ export default async function TournamentRosterPage(props: Props) {
   const dayChoices = orderedChoices(entries.map((entry) => entry.event_day_label));
   const eventChoices = orderedChoices(entries.map((entry) => entry.event_family));
   const divisionChoices = orderedChoices(entries.map((entry) => entry.division));
-  const statusChoices = orderedChoices(entries.flatMap(statusFilters));
+  const statusChoices = hasTeamDivisions ? [] : orderedChoices(entries.map(statusLabel));
+  const filterFields = [
+    { name: "day", title: "Day", all: "All days", choices: dayChoices, value: selectedDay },
+    { name: "event", title: "Event", all: "All events", choices: eventChoices, value: selectedEvent },
+    { name: "division", title: "Division", all: "All divisions", choices: divisionChoices, value: selectedDivision },
+    { name: "status", title: "Status", all: "All statuses", choices: statusChoices, value: selectedStatus }
+  ].filter(field => !hasTeamDivisions || field.choices.length > 1);
   const query = selectedQuery(tournament.id, settings?.registration_slug);
   const queryPrefix = query ? `?${query}` : "";
 
@@ -210,7 +261,9 @@ export default async function TournamentRosterPage(props: Props) {
         registrationSlug={settings?.registration_slug || null}
         active="roster"
         kicker="Tournament Roster"
-        description="See who's playing in each event and division. Contact details are only visible to organizers."
+        description={hasTeamDivisions
+          ? "Teams and players by division."
+          : "See who's playing in each event and division. Contact details are only visible to organizers."}
       />
 
       {error ? (
@@ -228,55 +281,60 @@ export default async function TournamentRosterPage(props: Props) {
         </article>
       ) : null}
 
-      <article
-        style={{
-          ...cardStyle,
-          marginBottom: "1rem",
-          background: "#eff6ff",
-          borderColor: "#bfdbfe"
-        }}
-      >
-        <div
+      {!hasTeamDivisions && (
+        <article
           style={{
-            display: "flex",
-            justifyContent: "space-between",
-            gap: "1rem",
-            flexWrap: "wrap",
-            alignItems: "flex-start"
+            ...cardStyle,
+            marginBottom: "1rem",
+            background: "#eff6ff",
+            borderColor: "#bfdbfe"
           }}
         >
-          <div>
-            <h2 style={{ marginTop: 0 }}>Roster overview</h2>
-            <p style={{ marginBottom: 0, color: "#475569" }}>
-              {dateLabel(tournament.start_date)} – {dateLabel(tournament.end_date)}
-            </p>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              gap: "1rem",
+              flexWrap: "wrap",
+              alignItems: "flex-start"
+            }}
+          >
+            <div>
+              <h2 style={{ marginTop: 0 }}>Roster overview</h2>
+              <p style={{ marginBottom: 0, color: "#475569" }}>
+                {dateLabel(tournament.start_date)} – {dateLabel(tournament.end_date)}
+              </p>
+            </div>
           </div>
-        </div>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
-            gap: "0.75rem",
-            marginTop: "1rem"
-          }}
-        >
-          <div><strong>Players</strong><br />{data?.summary?.total_players ?? 0}</div>
-          <div><strong>Individual event entries</strong><br />{totalEventEntries}</div>
-          <div><strong>Looking for partners</strong><br />{data?.summary?.players_needing_partners ?? 0}</div>
-          <div><strong>Registration deadline</strong><br />{dateTimeLabel(settings?.registration_close_at)}</div>
-        </div>
-        <p style={{ marginBottom: 0, color: "#475569" }}>
-          Each player counts once in the tournament and once per event they enter.
-          An invitation counts only after the player registers.
-        </p>
-      </article>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
+              gap: "0.75rem",
+              marginTop: "1rem"
+            }}
+          >
+            <div><strong>Players</strong><br />{data?.summary?.total_players ?? 0}</div>
+            <div><strong>Individual event entries</strong><br />{totalEventEntries}</div>
+            <div><strong>Looking for partners</strong><br />{data?.summary?.players_needing_partners ?? 0}</div>
+            <div><strong>Registration deadline</strong><br />{dateTimeLabel(settings?.registration_close_at)}</div>
+          </div>
+          <p style={{ marginBottom: 0, color: "#475569" }}>
+            Each player counts once in the tournament and once per event they enter.
+            An invitation counts only after the player registers.
+          </p>
+        </article>
+      )}
 
-      {entries.length ? (
+      {entries.length && filterFields.length ? (
         <form
           method="get"
           action={`/clubs/${params.clubSlug}/tournament-roster`}
           aria-label="Tournament roster filters"
-          style={{ ...cardStyle, display: "grid", gap: "0.75rem", marginBottom: "1rem" }}
+          style={{
+            ...cardStyle, display: hasTeamDivisions ? "flex" : "grid", gap: "0.75rem", marginBottom: "1rem",
+            flexWrap: "wrap", alignItems: "end"
+          }}
         >
           {settings?.registration_slug ? (
             <input type="hidden" name="tournament" value={settings.registration_slug} />
@@ -286,38 +344,20 @@ export default async function TournamentRosterPage(props: Props) {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
+              flex: "1 1 15rem",
               gap: "0.75rem"
             }}
           >
-            <label>
-              <strong>Day</strong><br />
-              <select name="day" defaultValue={selectedDay || ""} style={{ width: "100%", padding: "0.55rem" }}>
-                <option value="">All days</option>
-                {dayChoices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-              </select>
-            </label>
-            <label>
-              <strong>Event</strong><br />
-              <select name="event" defaultValue={selectedEvent || ""} style={{ width: "100%", padding: "0.55rem" }}>
-                <option value="">All events</option>
-                {eventChoices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-              </select>
-            </label>
-            <label>
-              <strong>Division</strong><br />
-              <select name="division" defaultValue={selectedDivision || ""} style={{ width: "100%", padding: "0.55rem" }}>
-                <option value="">All divisions</option>
-                {divisionChoices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-              </select>
-            </label>
-            <label>
-              <strong>Status</strong><br />
-              <select name="status" defaultValue={selectedStatus} style={{ width: "100%", padding: "0.55rem" }}>
-                <option value="all">All statuses</option>
-                {statusChoices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-              </select>
-            </label>
+            {filterFields.map(field => (
+              <label key={field.name}>
+                <strong>{field.title}</strong><br />
+                <select name={field.name} defaultValue={field.value || ""} style={{ width: "100%", padding: "0.55rem" }}>
+                  <option value={field.name === "status" ? "all" : ""}>{field.all}</option>
+                  {field.choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
+                </select>
+              </label>
+            ))}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
             <button
@@ -333,17 +373,23 @@ export default async function TournamentRosterPage(props: Props) {
             >
               Apply filters
             </button>
-            <Link href={`/clubs/${params.clubSlug}/tournament-roster${queryPrefix}`}>Clear filters</Link>
-            <span aria-live="polite" style={{ color: "#475569" }}>
-              Showing {countIndividualEventEntries(filteredEntries)} of {totalEventEntries} individual event entries.
-            </span>
+            {(!hasTeamDivisions || selectedDay || selectedEvent || selectedDivision) && (
+              <Link href={`/clubs/${params.clubSlug}/tournament-roster${queryPrefix}`}>Clear filters</Link>
+            )}
+            {!hasTeamDivisions && (
+              <span aria-live="polite" style={{ color: "#475569" }}>
+                Showing {countIndividualEventEntries(filteredEntries)} of {totalEventEntries} individual event entries.
+              </span>
+            )}
           </div>
         </form>
       ) : null}
 
       {filteredEntries.length ? (
         <div style={{ display: "grid", gap: "1rem" }}>
-          {Object.entries(groupedEntries).map(([label, rows]) => (
+          {Object.entries(groupedEntries).map(([label, rows]) => teamDivisions.has(label) ? (
+            <TeamDivision key={label} label={label} rows={rows} />
+          ) : (
             <article key={label} style={cardStyle}>
               <div
                 style={{
@@ -370,10 +416,6 @@ export default async function TournamentRosterPage(props: Props) {
                 {rows.map((entry, index) => {
                   const status = statusLabel(entry);
                   const tone = statusStyle(status);
-                  const invited = entry.invited_team_members || [];
-                  const badge = status === "Awaiting teammate acceptance"
-                    ? `${status} (${entry.members.length}/4)`
-                    : status;
                   return (
                     <div
                       key={entry.public_entry_key || `${label}-${index}`}
@@ -406,35 +448,16 @@ export default async function TournamentRosterPage(props: Props) {
                             fontWeight: 800
                           }}
                         >
-                          {badge}
+                          {status}
                         </span>
                       </div>
                       <ul style={{ margin: "0.65rem 0 0", paddingLeft: "1.15rem" }}>
                         {(entry.members || []).map((member, memberIndex) => (
                           <li key={`${member.display_name}-${memberIndex}`}>
                             {memberLabel(member)}
-                            {invited.length > 0 ? <span style={{ color: "#166534", fontWeight: 600 }}> · Accepted</span> : null}
-                          </li>
-                        ))}
-                        {invited.map((member, memberIndex) => (
-                          <li key={`invited-${memberIndex}`}>
-                            {memberLabel(member)}
-                            <span style={{ color: "#92400e", fontWeight: 600 }}>
-                              {member.event_entry_key ? " · Registered · Acceptance pending" : " · Invitation pending"}
-                            </span>
                           </li>
                         ))}
                       </ul>
-                      {entry.open_team_slots?.length ? (
-                        <p style={{ margin: "0.65rem 0 0" }}>
-                          {4 - entry.open_team_slots.length} of 4 spots named. Looking for {teamOpeningsLabel(entry.open_team_slots)}.
-                        </p>
-                      ) : null}
-                      {status === "Needs a team" ? (
-                        <p style={{ margin: "0.65rem 0 0", color: "#475569" }}>
-                          Registered individually and awaiting team assignment.
-                        </p>
-                      ) : null}
                       {entry.combined_rating != null ? (
                         <p style={{ margin: "0.65rem 0 0", fontWeight: 700 }}>
                           Combined rating: {entry.combined_rating.toFixed(2)}

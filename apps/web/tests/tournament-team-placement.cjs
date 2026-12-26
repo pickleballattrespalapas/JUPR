@@ -86,13 +86,16 @@ assert.equal(renderer.root.findAllByType("details").length, 0);
 act(() => renderer.unmount());
 console.log("Tournament solo placement and confirmation passed");
 
-async function testPublicRosterPlacementStatus() {
+async function testPublicTeamRoster() {
+  const person = display_name => ({ display_name, skill: 4.1, age_bracket: "60+" });
   const entries = [
-    { public_entry_key: "solo", status: "Needs Team", entry_type: "Registration", members: [{ display_name: "Solo Entrant" }] },
-    { public_entry_key: "review", status: "Review", entry_type: "Team", members: [{ display_name: "Review Entrant" }] },
-    { public_entry_key: "partial", status: "Needs Players", entry_type: "Team", team_name: "Kitchen Crew", open_team_slots: ["WOMAN_2"], members: [{ display_name: "Partial Captain" }] },
-    { public_entry_key: "confirmed", status: "Registered", entry_type: "Team", members: [{ display_name: "Confirmed Entrant" }] },
-  ].map(row => ({ ...row, event_day_label: "Day 1", event_family: "Team Tournament", division: "Mixed 5.0" }));
+    { public_entry_key: "solo", status: "Needs Team", entry_type: "Registration", members: [person("Solo Entrant")] },
+    { public_entry_key: "solo2", status: "Needs Team", entry_type: "Registration", members: [person("Another Entrant")] },
+    { public_entry_key: "partial", status: "Needs Players", entry_type: "Team", team_name: "Kitchen Crew", open_team_slots: ["WOMAN_2"],
+      members: [person("Partial Captain")], invited_team_members: [person("First Guest"), person("Second Guest")] },
+    { public_entry_key: "complete", status: "Registered", entry_type: "Team", team_name: "Full House",
+      members: ["Jan", "Jerry", "Jo", "Chris"].map(person), invited_team_members: [], combined_rating: 16.4 },
+  ].map(row => ({ ...row, event_day_label: "Day 1", event_family: "Team Tournament", division: row.entry_type === "Team" ? "Mixed 4.0" : "Mixed 3.5" }));
   const RosterPage = load("app/clubs/[clubSlug]/tournament-roster/page.tsx", {
     "@/components/PublicClubLink": { default: ({ children, ...props }) => React.createElement("a", props, children) },
     "next/navigation": { redirect: () => assert.fail("Unexpected redirect") },
@@ -103,22 +106,28 @@ async function testPublicRosterPlacementStatus() {
       roster: { registrations_by_event: entries }, summary: { total_registrations: 3, total_players: 3 },
     } }) },
   }).default;
-  for (const [status, name] of [["Needs a team", "Solo Entrant"], ["Under review", "Review Entrant"], ["Needs players", "Partial Captain"], ["Registered", "Confirmed Entrant"]]) {
-    const page = await RosterPage({ params: { clubSlug: "fixture" }, searchParams: { tournament: "fixture", status } });
-    act(() => { renderer = create(page); });
-    const output = JSON.stringify(renderer.toJSON());
-    assert.ok(output.includes(name));
-    for (const other of ["Solo Entrant", "Review Entrant", "Partial Captain", "Confirmed Entrant"].filter(value => value !== name)) assert.ok(!output.includes(other));
-    assert.equal(output.includes("Registered individually and awaiting team assignment."), status === "Needs a team");
-    if (status === "Needs players") {
-      assert.ok(output.includes("Kitchen Crew"));
-      assert.ok(output.includes("1 woman"));
-    }
-    const statusOptions = renderer.root.findAllByType("select").find(node => node.props.name === "status").findAllByType("option");
-    assert.ok(statusOptions.some(option => option.props.value === "Needs a team"));
-    assert.ok(statusOptions.some(option => option.props.value === "Under review"));
-    act(() => renderer.unmount());
-  }
-  console.log("Public tournament roster: team placement, review, registration and status filters passed");
+  const render = async filters => {
+    const page = await RosterPage({ params: { clubSlug: "fixture" }, searchParams: { tournament: "fixture", ...filters } });
+    return require("react-dom/server").renderToStaticMarkup(page);
+  };
+  const html = await render({});
+  const asText = markup => markup.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const roster = asText(html);
+  assert.match(roster, /Mixed 3.5 Individual players Solo Entrant Another Entrant/);
+  assert.match(roster, /Mixed 4.0 Kitchen Crew Partial Captain First Guest Second Guest Full House Jan Jerry Jo Chris/);
+  assert.equal((html.match(/Individual players/g) || []).length, 1);
+  assert.doesNotMatch(html, /name="status"|accepted|invitation|pending|awaiting|registered|needs players|needs a team|spots named|looking for|rating|60\+|registration deadline|player entries|under review/i);
+  assert.equal(await render({ status: "Needs a team" }), html, "An old filter cannot reveal private statuses or hide teams");
+  const teamOnly = asText(await render({ division: "Mixed 4.0" }));
+  assert.match(teamOnly, /Kitchen Crew/);
+  assert.doesNotMatch(teamOnly, /Solo Entrant|Individual players/);
+  const solos = asText(await render({ division: "Mixed 3.5" }));
+  assert.match(solos, /Individual players Solo Entrant Another Entrant/);
+  assert.doesNotMatch(solos, /Kitchen Crew|Partial Captain/);
+  entries.splice(2);
+  const soloDivision = await render({});
+  assert.match(soloDivision, /Individual players/);
+  assert.doesNotMatch(soloDivision, /Apply filters|Needs a team|Rating|60\+/i);
+  console.log("Public team rosters show team and player names, grouped by division.");
 }
-testPublicRosterPlacementStatus().catch(error => { console.error(error); process.exitCode = 1; });
+testPublicTeamRoster().catch(error => { console.error(error); process.exitCode = 1; });
