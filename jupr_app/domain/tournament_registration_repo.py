@@ -3943,6 +3943,21 @@ def build_registration_state(supabase, tournament: dict[str, Any], settings: dic
     return state
 
 
+def team_opening_key(tournament: dict, settings: dict, days: list[dict], event: dict,
+                     team_id: str, slots: list[str]) -> str | None:
+    """A public locator for this exact vacancy, never a credential or a team ID."""
+    if (not team_id or not slots or event.get("competition_format") != "FOUR_PLAYER_TEAM"
+            or str(tournament.get("status")).upper() != "ACTIVE"
+            or not registration_is_open(settings)[0]
+            or public_event_option_visibility(event) != "selectable"
+            or not any(d.get("id") == event.get("registration_day_id") and is_day_enabled(d) for d in days)):
+        return None
+    return build_public_tournament_reference(
+        tournament_id=str(tournament["id"]), namespace="team-opening",
+        source_id="|".join([str(event["id"]), team_id, *sorted(slots)]),
+    )
+
+
 def build_public_tournament_roster_state(
     supabase,
     tournament: dict[str, Any],
@@ -4174,6 +4189,12 @@ def build_public_tournament_roster_state(
             if entry.get("entry_type") == "four_player_team":
                 event_row["team_name"] = _public_note(entry.get("team_name"))
                 event_row["open_team_slots"] = entry.get("open_team_slots") or []
+                opening = team_opening_key(
+                    tournament, settings, days, event_option,
+                    str(entry.get("four_player_team_id") or ""), event_row["open_team_slots"],
+                )
+                if opening and entry.get("accepts_join_requests"):
+                    event_row["team_request_key"] = opening
                 # Only the sanitized snapshot is public until a player registers.
                 event_row["invited_team_members"] = [
                     {"display_name": _public_display_name(name) if "@" not in name else "Player"}

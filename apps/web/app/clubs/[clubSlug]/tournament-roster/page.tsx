@@ -2,6 +2,7 @@ import PublicTournamentSponsors from "@/components/PublicTournamentSponsors";
 import Link from "@/components/PublicClubLink";
 import { redirect } from "next/navigation";
 import PublicTournamentModuleHeader from "@/components/PublicTournamentModuleHeader";
+import { teamOpeningsLabel } from "@/lib/tournamentTeamPlacement";
 import { countIndividualEventEntries } from "@/lib/tournamentRosterCounts";
 import {
   getClubTournamentRoster,
@@ -91,15 +92,19 @@ function isTeamRosterEntry(entry: PublicTournamentRosterEntry): boolean {
       .includes((entry.status || "").trim().toLowerCase());
 }
 
-function TeamDivision({ label, rows }: { label: string; rows: PublicTournamentRosterEntry[] }) {
-  const lists: { key: string; name: string; players: PublicTournamentRosterMember[] }[] = [];
+function TeamDivision({ label, rows, rosterPath, tournamentId }: {
+  label: string; rows: PublicTournamentRosterEntry[]; rosterPath: string; tournamentId: string;
+}) {
+  const lists: { key: string; name: string; players: PublicTournamentRosterMember[]; opening?: string; requestKey?: string }[] = [];
   const individuals: PublicTournamentRosterMember[] = [];
   for (const entry of rows) {
     if (entry.entry_type === "Team" || entry.team_name || entry.invited_team_members) {
       lists.push({
         key: entry.public_entry_key || `team-${lists.length}`,
         name: entry.team_name || "Team",
-        players: [...entry.members, ...(entry.invited_team_members || [])]
+        players: [...entry.members, ...(entry.invited_team_members || [])],
+        opening: teamOpeningsLabel(entry.open_team_slots || []),
+        requestKey: entry.team_request_key
       });
     } else {
       individuals.push(...entry.members);
@@ -118,7 +123,7 @@ function TeamDivision({ label, rows }: { label: string; rows: PublicTournamentRo
         gap: "0.75rem",
         marginTop: "1rem"
       }}>
-        {lists.map(({ key, name, players }) => (
+        {lists.map(({ key, name, players, opening, requestKey }) => (
           <section key={key} style={{
             ...cardStyle, background: "#f8fafc", padding: "0.9rem 1rem", overflowWrap: "anywhere"
           }}>
@@ -128,6 +133,18 @@ function TeamDivision({ label, rows }: { label: string; rows: PublicTournamentRo
                 <li key={player.event_entry_key || `name-${index}`}>{player.display_name}</li>
               ))}
             </ul>
+            {opening && requestKey ? (
+              <div style={{ borderTop: "1px solid #dbe4eb", marginTop: "0.75rem", paddingTop: "0.75rem" }}>
+                <strong style={{ color: "#145445" }}>Needs {opening}</strong>
+                <Link
+                  href={`${rosterPath}/join?${new URLSearchParams({ tournament_id: tournamentId, team: requestKey })}`}
+                  aria-label={`Request to join ${name}`}
+                  prefetch={false}
+                  style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "44px",
+                    marginTop: "0.5rem", fontWeight: 700, color: "white", background: "#174f43", borderRadius: "9px" }}
+                >Request to join</Link>
+              </div>
+            ) : null}
           </section>
         ))}
       </div>
@@ -388,7 +405,8 @@ export default async function TournamentRosterPage(props: Props) {
       {filteredEntries.length ? (
         <div style={{ display: "grid", gap: "1rem" }}>
           {Object.entries(groupedEntries).map(([label, rows]) => teamDivisions.has(label) ? (
-            <TeamDivision key={label} label={label} rows={rows} />
+            <TeamDivision key={label} label={label} rows={rows} tournamentId={tournament.id}
+              rosterPath={`/clubs/${params.clubSlug}/tournament-roster`} />
           ) : (
             <article key={label} style={cardStyle}>
               <div

@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
+from jupr_app.services import admin_league_live_service as live
+
 from jupr_app.services.admin_league_manager_service import (
     LEAGUE_MANAGER_EXTENDED_SELECT,
     LEAGUE_MANAGER_MINIMAL_SELECT,
@@ -30,6 +34,10 @@ class FakeQuery:
         self.filters.append((key, value))
         return self
 
+    def in_(self, key, values):
+        self.allowed = (key, set(values))
+        return self
+
     def order(self, key, desc=False):
         self.order_key = key
         self.order_desc = bool(desc)
@@ -43,6 +51,9 @@ class FakeQuery:
         rows = list(self.storage.setdefault(self.table_name, []))
         for key, expected in self.filters:
             rows = [row for row in rows if str(row.get(key)) == str(expected)]
+        if hasattr(self, "allowed"):
+            key, allowed = self.allowed
+            rows = [row for row in rows if row.get(key) in allowed]
         if self.order_key:
             rows = sorted(rows, key=lambda row: str(row.get(self.order_key) or ""), reverse=self.order_desc)
         if self.limit_value is not None:
@@ -236,3 +247,109 @@ def test_league_schedule_ics_rejects_an_invalid_timezone_token() -> None:
 
     assert "DTSTART;TZID=UTC:20260701T180000" in content
     assert "BAD" not in content
+
+
+@pytest.fixture
+def ladder_db(monkeypatch):
+    monkeypatch.setenv("JUPR_ENABLE_NEXT_ADMIN_LEAGUE_MANAGER", "1")
+    monkeypatch.setenv("JUPR_ENABLE_NEXT_ADMIN_LEAGUE_LIVE_DOMAIN", "1")
+    storage = fake_storage()
+    storage["leagues_metadata"][0]["rules_config"] = {"overview": {"league_format": "ladder"}}
+    storage["players"][2]["rating"] = 1660
+    storage["players"].append({"id": 4, "club_id": "club", "name": "Devon", "rating": 1100})
+    storage["league_ratings"].extend([
+        {"club_id": "club", "league_name": "Open", "player_id": 4, "rating": "1800.0000"},
+        {"club_id": "club", "league_name": "Other", "player_id": 2, "rating": 2600},
+        {"club_id": "other", "league_name": "Open", "player_id": 1, "rating": 2700},
+    ])
+    db = FakeSupabase(storage)
+
+    def rpc(name, params):
+        assert name == "preview_starting_rating_review_v1"
+        rows = [
+            {"player": row, "rated_matches": row.get("games", 1), "state_fingerprint": "a" * 64,
+             "confirmation": row.get("confirmation")}
+            for row in storage["players"] if row["id"] in params["p_player_ids"]
+        ]
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data={"players": rows}))
+
+    db.rpc = rpc
+    return db
+
+
+def _attendees():
+    return [{"player_id": i, "player_name": str(i), "rating": 2800} for i in range(1, 5)]
+
+
+def test_ladder_manager_and_live_use_same_seeds_and_preserve_manual_order(ladder_db):
+    detail = get_admin_league_manager_detail(ladder_db, club_id="club", league_name="Open")
+    assert detail["league"]["uses_ladder_ratings"]
+    assert next(r for r in detail["roster"] if r["player_id"] == 4)["rating"] == 1800
+    args = dict(club_id="club", league_name="Open", roster=_attendees())
+    plan = live.suggest_admin_league_live_roster(ladder_db, **args)
+    assert [(r["player_id"], r["rating"]) for r in plan["active_roster"]] == [
+        (4, 1800), (3, 1660), (1, 1500), (2, 1300),
+    ]
+    create_args = dict(**args, session_id="day", week_tag="Final", total_rounds=2, actor_email="staff@example.com")
+    prepared = live.prepare_admin_league_live_session_create(ladder_db, **create_args)
+    assert prepared["courts"] == plan["courts"]
+    manual = live.prepare_admin_league_live_session_create(
+        ladder_db, **create_args, courts=[{"player_names": ["Alex", "Blair", "Casey", "Devon"]}],
+    )
+    assert [r["rating"] for r in manual["courts"][0]["players_json"]] == [1500, 1300, 1660, 1800]
+    ladder_db.storage["league_ratings"][0]["rating"] = 1700
+    with pytest.raises(live.LeagueLiveStartingRatingChangedError):
+        live.create_admin_league_live_session(
+            ladder_db, **create_args, actor_role="club_owner", prepared_plan=prepared,
+            confirmation_text=live.CONFIRM_CREATE_SESSION,
+        )
+
+
+def test_ladder_newcomer_has_no_implicit_or_browser_supplied_rating(ladder_db):
+    from jupr_app.services.starting_rating_review_service import StartingRatingReviewRequired
+
+    args = dict(club_id="club", league_name="Open", roster=_attendees())
+    newcomer = ladder_db.storage["players"][2]
+    newcomer.update(rating=None, games=0)
+    with pytest.raises(live.LeagueLiveDomainError, match="starting JUPR for Casey"):
+        live.suggest_admin_league_live_roster(ladder_db, **args)
+    newcomer.update(rating=1440, starting_rating=1440)
+    with pytest.raises(StartingRatingReviewRequired):
+        live.suggest_admin_league_live_roster(ladder_db, **args)
+    newcomer["confirmation"] = {"rating_elo": 1440}
+    result = live.suggest_admin_league_live_roster(ladder_db, **args)
+    assert next(row for row in result["roster"] if row["player_id"] == 3)["rating"] == 1440
+
+
+def test_ladder_session_uses_saved_league_and_respects_overall_scoring(ladder_db):
+    ladder_db.storage["league_live_sessions"] = [{"club_id": "club", "id": "day", "league_name": "Open"}]
+    args = dict(club_id="club", session_id="day", roster=_attendees())
+    assert live.suggest_admin_league_live_roster(ladder_db, **args)["active_roster"][0]["player_id"] == 4
+    with pytest.raises(live.LeagueLiveDomainError, match="different league"):
+        live.suggest_admin_league_live_roster(ladder_db, **args, league_name="Other")
+    ladder_db.storage["leagues_metadata"][0]["rules_config"]["rating_mode"] = "overall_stats"
+    assert live.suggest_admin_league_live_roster(ladder_db, **args)["active_roster"][0]["player_id"] == 3
+
+
+def test_ladder_does_not_treat_a_read_error_as_a_newcomer(ladder_db, monkeypatch):
+    table = ladder_db.table
+
+    def fail_ratings(name):
+        if name == "league_ratings":
+            raise RuntimeError("temporary failure")
+        return table(name)
+
+    monkeypatch.setattr(ladder_db, "table", fail_ratings)
+    with pytest.raises(live.LeagueLivePersistenceError):
+        live.suggest_admin_league_live_roster(ladder_db, club_id="club", league_name="Open", roster=_attendees())
+
+
+def test_ladder_roster_includes_players_below_fiftieth_place(ladder_db):
+    for pid in range(5, 65):
+        ladder_db.storage["players"].append({"club_id": "club", "id": pid, "name": str(pid), "rating": 1550})
+        ladder_db.storage["league_ratings"].append(
+            {"club_id": "club", "league_name": "Open", "player_id": pid, "rating": 2000 - pid}
+        )
+    detail = get_admin_league_manager_detail(ladder_db, club_id="club", league_name="Open")
+    row = next(r for r in detail["roster"] if r["player_id"] == 2)
+    assert row["in_league"] and row["rating_jupr"] == 3.25

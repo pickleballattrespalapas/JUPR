@@ -171,6 +171,7 @@ export type PublicTournamentRosterEntry = {
   invited_team_members?: PublicTournamentRosterMember[];
   team_name?: string | null;
   open_team_slots?: string[];
+  team_request_key?: string;
   combined_rating?: number | null;
 };
 

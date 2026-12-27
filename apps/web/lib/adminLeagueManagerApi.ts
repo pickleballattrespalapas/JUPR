@@ -53,6 +53,7 @@ export type AdminLeagueManagerLeague = {
   league_id?: string | null;
   league_name: string;
   league_type?: string | null;
+  uses_ladder_ratings?: boolean;
   match_format?: "doubles" | "singles" | string | null;
   description?: string | null;
   min_weeks?: number | null;

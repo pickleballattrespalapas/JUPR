@@ -258,6 +258,7 @@ async function fetchAdminJson<T>(
 type PublicTeamRequest =
   | "results-index"
   | "results-detail"
+  | "join-team"
   | "create-team"
   | "recover-team"
   | "resolve-invitation"
@@ -283,6 +284,18 @@ function publicTeamError(
   const normalized = detail.trim().toLowerCase();
   const invitationRequest =
     request === "resolve-invitation" || request === "respond-invitation";
+
+  if (request === "join-team") {
+    if (status === 422) return "Check your name, email and verification code.";
+    if (status === 429) return "Please wait before requesting another code. Check your inbox and spam folder.";
+    if (status === 503 && normalized.includes("confirm delivery")) {
+      return "We couldn’t confirm delivery. Please contact the organizer.";
+    }
+    if (status === 400 || status === 409) {
+      return safeTeamValidation(detail) || "Check the verification code or request a new one.";
+    }
+    return "We couldn’t process your team request. Please try again later.";
+  }
 
   if (invitationRequest) {
     if (normalized.includes("feature not found")) {
@@ -470,6 +483,18 @@ export async function getPublicTeamTournamentResults(
     )}/${encodeURIComponent(drawId)}`,
     { next: { revalidate: 15 } },
     "results-detail"
+  );
+}
+
+export async function requestTeamSpot(clubSlug: string, payload: {
+  tournament_id: string; team_request_key: string; name: string; email: string;
+  message: string; website: string; code?: string;
+}): Promise<ApiResult<{ ok: boolean; status: "verify" | "sent" | "already_sent" | "preview" }>> {
+  return fetchPublicJson(
+    `/clubs/${encodeURIComponent(clubSlug)}/tournament-registration/four-player-team/join-request`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      cache: "no-store", referrerPolicy: "no-referrer" },
+    "join-team"
   );
 }
 

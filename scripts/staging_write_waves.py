@@ -161,6 +161,7 @@ STAGING_WRITE_WAVE_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
         ("POST", "/clubs/{club_slug}/team-leagues/{league_name}/registrations"),
         ("POST", "/clubs/{club_slug}/team-leagues/partner-confirmations"),
         ("POST", "/clubs/{club_slug}/tournament-registration/four-player-team"),
+        ("POST", "/clubs/{club_slug}/tournament-registration/four-player-team/join-request"),
         ("POST", "/clubs/{club_slug}/tournament-registration/four-player-team/recover"),
         ("POST", "/clubs/{club_slug}/tournament-team-invitation/resolve"),
         ("POST", "/clubs/{club_slug}/tournament-team-invitation/respond"),
