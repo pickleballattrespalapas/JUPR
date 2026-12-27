@@ -61,6 +61,16 @@ def _unsafe_fastapi_route_inventory() -> set[tuple[str, str]]:
     return inventory
 
 
+def test_team_join_request_uses_only_public_intake_when_open() -> None:
+    path = "/clubs/tres-palapas/tournament-registration/four-player-team/join-request"
+    assert wave_allows_request("open", "POST", path)
+    assert wave_allows_request("public-intake-auth", "POST", path)
+    assert not wave_allows_request(NO_WRITE_WAVE, "POST", path)
+    assert not wave_allows_request("communications", "POST", path)
+    assert not wave_allows_request("public-intake-auth", "POST", path + "/extra")
+    assert not wave_allows_request("open", "DELETE", path)
+
+
 @pytest.mark.parametrize("suffix", ["", "/review", "/respond"])
 def test_partner_invitation_routes_keep_exact_intake_and_closed_staging_guards(suffix: str) -> None:
     path = "/clubs/tres-palapas/tournament-registration/partner-invitations" + suffix
