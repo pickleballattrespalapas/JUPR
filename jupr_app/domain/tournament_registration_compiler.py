@@ -1233,6 +1233,12 @@ def _compile_four_player_team_roster(
                     and len(accepted_members) + len(invited_names) == len(TEAM_SLOTS)
                     and occupied_slots == set(TEAM_SLOTS)
                 ),
+                "accepts_join_requests": bool(
+                    not team.get("draw_id") and captain_selection and captain_registration
+                    and str(captain_registration.get("status") or "").upper() in {"CONFIRMED", "ADMIN_CONFIRMED"}
+                    and any(m.get("registration_id") == captain_registration_id and m.get("status") == "ACCEPTED"
+                            for m in durable_members)
+                ),
                 "open_team_slots": [
                     slot for slot in TEAM_SLOTS if slot not in occupied_slots
                 ] if team_status == "FORMING" else [],
