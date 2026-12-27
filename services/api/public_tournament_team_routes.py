@@ -8,6 +8,9 @@ from pydantic import BaseModel, Field
 from jupr_app.domain.tournament_registration_confirmation_tokens import (
     verify_registration_confirmation_token,
 )
+from jupr_app.services.tournament_team_join_request import (
+    JoinRequestError, request_team_spot,
+)
 from jupr_app.services.public_tournament_team_service import (
     build_public_four_player_team_setup_recovery,
     build_public_team_invitation,
@@ -22,6 +25,16 @@ from jupr_app.services.admin_tournament_team_competition_service import (
     is_admin_team_tournament_enabled,
 )
 from services.api.staging_write_guard import require_public_intake_or_403
+
+
+class TeamJoinRequest(BaseModel):
+    tournament_id: str = Field(min_length=1, max_length=100)
+    team_request_key: str = Field(pattern=r"^tr_[a-f0-9]{24}$")
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(min_length=3, max_length=254)
+    message: str = Field(default="", max_length=500)
+    code: str | None = Field(default=None, pattern=r"^[0-9]{8}$")
+    website: str | None = Field(default=None, max_length=200)
 
 
 class PublicTeamCreateRequest(BaseModel):
@@ -131,6 +144,27 @@ def install_public_tournament_team_routes(
         except Exception as exc:
             _handle(exc)
         return {"club": public_club_payload(club, club_slug), **result}
+
+    @app.post("/clubs/{club_slug}/tournament-registration/four-player-team/join-request")
+    def join_request(club_slug: str, payload: TeamJoinRequest) -> dict[str, Any]:
+        _require_team_feature()
+        require_public_intake_or_403()
+        _require_team_mutation_runtime()
+        _honeypot(payload.website)
+        if not public_team_tournament_runtime_ready():
+            raise HTTPException(status_code=503, detail="Team requests are temporarily unavailable.")
+        club = get_club(club_slug)
+        try:
+            return request_team_spot(
+                get_supabase_client(), club_id=str(club.get("id") or club.get("club_id") or club_slug),
+                tournament_id=payload.tournament_id, opening=payload.team_request_key,
+                name=payload.name, email=payload.email, message=payload.message, code=payload.code,
+            )
+        except JoinRequestError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+        except Exception:
+            # Never echo provider diagnostics, team records, or contact data.
+            raise HTTPException(status_code=503, detail="Team requests are temporarily unavailable.") from None
 
     @app.post("/clubs/{club_slug}/tournament-registration/four-player-team")
     def create_team(
