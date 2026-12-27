@@ -334,6 +334,8 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
     team = entries["Team Captain"]
     assert team["status"] == "Needs Players" and team["team_name"] == "Kitchen Crew"
     assert team["open_team_slots"] == ["WOMAN_2"]
+    assert team["team_request_key"].startswith("tr_")
+    assert "team_request_key" not in entries["Solo Player"]
     assert [member["display_name"] for member in team["members"]] == ["Team Captain"]
     assert entries["Solo Player"]["status"] == "Needs Team"
     assert "Registered Invitee" not in entries
@@ -368,6 +370,7 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
     assert len(team["members"]) == 1 and state["summary"]["total_event_entries"] == 3
     assert not state["confirmed_teams"] and not state["unresolved_partner_entries"]
     assert not any(row.get("open_team_slots") for row in state["registrations_by_event"])
+    assert not any("team_request_key" in row for row in state["registrations_by_event"])
 
     for status, expected in (("REVIEW_REQUIRED", "Review"), ("WAITLIST", "Waitlist"), ("INELIGIBLE", "Review")):
         storage["tournament_four_player_teams"][0]["status"] = status
@@ -410,3 +413,156 @@ def test_partial_team_roster_distinguishes_open_slots_from_invitations_and_solo_
     ambiguous = roster()
     assert len(ambiguous["registrations_by_event"]) == 2
     assert ambiguous["summary"]["total_event_entries"] == 3
+
+
+@pytest.fixture
+def team_request(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from postgrest.exceptions import APIError
+    from services.api.public_tournament_team_routes import install_public_tournament_team_routes
+    from jupr_app.services import tournament_team_join_request as join
+    from tests.test_public_tournament_registration_service import FakeQuery
+
+    class Operations(FakeQuery):
+        def gte(self, *_args):
+            return self
+
+        def insert(self, payload):
+            if any(row["operation_key"] == payload["operation_key"] for row in self.storage[self.table_name]):
+                raise APIError({"code": "23505", "message": "duplicate", "details": None, "hint": None})
+            return super().insert(dict(payload, created_at=datetime.now(timezone.utc).isoformat()))
+
+    class Database(FakeSupabase):
+        def table(self, name):
+            return Operations(self.storage, name) if name == "tournament_team_operations" else super().table(name)
+
+    storage = fake_storage()
+    storage["tournament_event_options"][0].update(competition_format="FOUR_PLAYER_TEAM",
+        event_type="MIXED_DOUBLES", partner_required=True, division_name="Mixed 4.0")
+    scope = {"tournament_id": "t1", "event_option_id": "event1"}
+    storage["tournament_team_operations"] = []
+    storage["tournament_registrations"] = [{"id": "captain", "email": "captain@example.test",
+        "display_name": "Team Captain", "tournament_id": "t1", "status": "confirmed"}]
+    storage["tournament_registration_selections"] = [{**scope, "id": "sel", "registration_id": "captain",
+        "registration_day_id": "day1", "partner_mode": "NONE"}]
+    storage["tournament_four_player_teams"] = [{**scope, "id": "private-team-id", "name": "Kitchen Crew",
+        "status": "FORMING", "captain_registration_id": "captain", "eligibility_state": "NOT_REQUIRED"}]
+    storage["tournament_four_player_team_members"] = [
+        {**scope, "team_id": "private-team-id", "slot": slot, "status": "ACCEPTED" if i == 0 else "INVITED",
+         "display_name_snapshot": f"Player {i}", "registration_id": "captain" if i == 0 else None,
+         "invited_email": f"player{i}@example.test"} for i, slot in enumerate(["WOMAN_1", "MAN_1", "MAN_2"])
+    ]
+    db = Database(storage)
+    def roster():
+        return build_public_tournament_roster_page(db, club_id="club-1", registration_slug="tres-open")["roster"]
+    row, = roster()["registrations_by_event"]
+    assert "private-team-id" not in json.dumps(row) and "@" not in json.dumps(row)
+    payload = {"tournament_id": "t1", "team_request_key": row["team_request_key"],
+               "name": "Requesting Player", "email": "player@example.test", "message": "Hello <team>!"}
+    monkeypatch.setenv("JUPR_ENABLE_TOURNAMENT_TEAM_COMPETITION", "1")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "offline-test-only")
+    monkeypatch.setenv("JUPR_REGISTRATION_CONFIRMATION_SECRET", "offline-test-only")
+    monkeypatch.setenv("JUPR_ENV", "test")
+    monkeypatch.setattr(join.secrets, "randbelow", lambda _: 1234567)
+    # Capture the envelope and rendered content in memory. Never use SMTP.
+    letters = []
+    monkeypatch.setattr(join, "send_email_with_inline_chart", lambda **kw: letters.append(kw))
+    monkeypatch.setattr(join, "get_email_mode", lambda: "live")
+    app = FastAPI()
+    install_public_tournament_team_routes(app, get_club=lambda slug: {"id": "club-1" if slug == "fixture" else "other"},
+        get_supabase_client=lambda: db, public_club_payload=lambda *_: {})
+    client = TestClient(app)
+    def send(slug="fixture", **fields):
+        return client.post(f"/clubs/{slug}/tournament-registration/four-player-team/join-request",
+                           json={**payload, **fields})
+    return send, letters, storage, roster
+
+
+def test_join_request_is_private_verified_idempotent_and_does_not_take_a_spot(team_request):
+    from urllib.parse import parse_qs, urlsplit
+    from jupr_app.domain.tournament_registration_confirmation_tokens import verify_registration_confirmation_token
+    send, letters, storage, roster = team_request
+    before = roster()["registrations_by_event"]
+    assert send(code="01234567").status_code == 400
+    assert send().json() == {"ok": True, "status": "verify"}
+    assert len(letters) == 1 and letters[0]["to_email"] == "player@example.test"
+    assert "01234567" in letters[0]["text_body"] and "captain@example" not in str(letters[0])
+    assert send().status_code == 429
+    assert send(code="00000000").status_code == 400
+    assert send(code="01234567", email="other@example.test").status_code == 400
+    assert len(letters) == 1
+    assert send(code="01234567", captain_email="other@example.test").json() == {"ok": True, "status": "sent"}
+    assert send(code="01234567").json() == {"ok": True, "status": "already_sent"}
+    assert len(letters) == 2
+    notice = letters[1]
+    assert notice["to_email"] == "captain@example.test" and notice["reply_to"] == "player@example.test"
+    assert "Kitchen Crew" in notice["text_body"] and "Mixed 4.0" in notice["text_body"]
+    assert "Hello &lt;team&gt;" in notice["html_body"]
+    token = parse_qs(urlsplit(notice["text_body"].split("Manage my team in PCS: ")[1]).query)["confirmation_token"][0]
+    verify_registration_confirmation_token(token, expected_registration_id="captain",
+        expected_email="captain@example.test", expected_tournament_id="t1")
+    assert roster()["registrations_by_event"] == before
+    assert not any(private in str(storage["tournament_team_operations"]) for private in
+                   ["player@example.test", "captain@example.test", "Requesting Player", "Hello <team>", token, "01234567"])
+
+
+@pytest.mark.parametrize("change", ["full", "closed", "hidden", "captain_removed", "disabled_day", "draw", "withdrawn"])
+def test_team_request_rechecks_opening_before_delivery(team_request, change):
+    send, letters, storage, roster = team_request
+    assert send().status_code == 200
+    if change == "full":
+        storage["tournament_four_player_team_members"].append({**storage["tournament_four_player_team_members"][1],
+            "slot": "WOMAN_2", "display_name_snapshot": "New player", "invited_email": "new@example.test"})
+    elif change == "closed":
+        storage["tournament_registration_settings"][0]["registration_close_at"] = "2000-01-01T00:00:00Z"
+    elif change == "hidden":
+        storage["tournament_event_options"][0]["enabled"] = False
+    elif change == "captain_removed":
+        storage["tournament_registrations"][0]["status"] = "cancelled"
+    elif change == "disabled_day":
+        storage["tournament_registration_days"][0]["enabled"] = False
+    elif change == "draw":
+        storage["tournament_four_player_teams"][0]["draw_id"] = "draw"
+    elif change == "withdrawn":
+        storage["tournament_four_player_teams"][0]["status"] = "WITHDRAWN"
+    assert send(code="01234567").status_code == 409 and len(letters) == 1
+    if change in ("full", "closed", "withdrawn", "draw", "captain_removed"):
+        assert not any(r.get("team_request_key") for r in roster()["registrations_by_event"])
+
+
+def test_join_request_rejects_misdirected_or_expired_requests(team_request):
+    send, letters, storage, _ = team_request
+    assert send(slug="other").status_code == 409
+    assert send(email="a@example.test,b@example.test").status_code == 400
+    assert send(website="filled").status_code == 400
+    assert send(team_request_key="tr_" + "a" * 24).status_code == 409
+    assert not letters
+    assert send().status_code == 200
+    storage["tournament_team_operations"][0]["created_at"] = (datetime.now(timezone.utc) - timedelta(minutes=11)).isoformat()
+    assert send(code="01234567").status_code == 400
+    assert len(letters) == 1
+
+
+def test_join_request_dry_run_and_email_failure(team_request, monkeypatch):
+    from jupr_app.services import tournament_team_join_request as join
+    send, letters, _, _ = team_request
+    monkeypatch.setattr(join, "get_email_mode", lambda: "dry_run")
+    assert send().json() == {"ok": True, "status": "preview"}
+    assert not letters
+    def fail(**_kwargs):
+        raise RuntimeError("private provider message")
+    monkeypatch.setattr(join, "_deliver", fail)
+    response = send(email="different@example.test")
+    assert response.status_code == 503 and "private" not in response.text
+
+
+def test_join_request_limits_guesses_and_prevents_self_requests(team_request):
+    send, letters, _, _ = team_request
+    assert send().status_code == 200
+    for _ in range(5):
+        assert send(code="00000000").status_code == 400
+    assert send(code="01234567").status_code == 400
+    assert send(email="player2@example.test").status_code == 200
+    assert send(email="player2@example.test", code="01234567").status_code == 409
+    assert len(letters) == 2

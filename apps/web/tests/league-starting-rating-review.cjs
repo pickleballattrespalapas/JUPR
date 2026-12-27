@@ -66,13 +66,19 @@ global.fetch=async(url,options={})=>{
 };
 async function main(){
   let tree;
+  detail.league.uses_ladder_ratings = true;
+  Object.assign(detail.roster[0], {rating:null, rating_jupr:null});
+  Object.assign(detail.roster[1], {rating:1632, rating_jupr:4.08});
   await act(async()=>{tree=create(React.createElement(Live,{apiBase:'https://staging.test',clubId:'club',selectedLeagueName:league,leagueStatus:{enabled:true,warnings:[]},liveDomainStatus:{enabled:true,submit_enabled:true,player_create_enabled:true,round_robin_format_options:['4-Player']},players}));});
   assert.equal(calls.filter(c=>c.pathname.endsWith('/roster-suggestion')).length,0,'Loading the roster must not seed courts before review');
   await click(tree,'Continue to Players');
   assert.equal(button(tree,'Build courts from 4 attendees').props.disabled,true);
+  assert.match(label(tree.root), /Blair · 4.080 ladder/);
   await click(tree,'Confirm test starting estimates');
   await click(tree,'Build courts from 4 attendees');
   const suggested=calls.find(c=>c.pathname.endsWith('/roster-suggestion'));
+  assert.equal(suggested.body.league_name, league);
+  assert.equal(suggested.body.roster.find(p=>p.player_id===2).rating,1632);
   assert.equal(suggested.body.roster.find(p=>p.player_id===1).rating,1500,'Confirmed seed is used by the new court plan');
   await click(tree,'Back to Players');
   const select=tree.root.findAllByType('select').find(node=>node.props['aria-label']==='Add an existing club player, including a non-roster player');

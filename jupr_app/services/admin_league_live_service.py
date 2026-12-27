@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -24,7 +25,7 @@ from jupr_app.services.admin_guarded_write_service import (
     operation_result,
     update_guarded_operation,
 )
-from jupr_app.services.admin_league_manager_service import is_admin_league_manager_enabled
+from jupr_app.services.admin_league_manager_service import is_admin_league_manager_enabled, uses_ladder_ratings
 from jupr_app.services.league_live_score_readback import read_league_round_scores
 from jupr_app.services.starting_rating_review_service import require_starting_rating_review
 
@@ -374,7 +375,36 @@ def _normalize_roster_and_courts(
     )
 
 
-def _verified_club_roster(supabase: Any, *, club_id: str, roster: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _ladder_seeds(
+    supabase: Any, *, club_id: str, league_name: str | None, player_ids: list[int],
+) -> dict[int, float] | None:
+    """None means club scoring. An empty mapping is a ladder with only newcomers."""
+    if not league_name or not player_ids:
+        return None
+    try:
+        metadata = (
+            supabase.table("leagues_metadata").select("league_type,match_format,rules_config")
+            .eq("club_id", club_id).eq("league_name", league_name).limit(1).execute().data
+        )
+        if not isinstance(metadata, list):
+            raise ValueError("Missing league settings response")
+        if not uses_ladder_ratings({**(metadata[0] if metadata else {}), "league_name": league_name}):
+            return None
+        rows = (
+            supabase.table("league_ratings").select("player_id,rating,is_active,inactive_at")
+            .eq("club_id", club_id).eq("league_name", league_name).in_("player_id", player_ids).execute().data
+        )
+        return {
+            int(row["player_id"]): float(row["rating"]) for row in rows
+            if row.get("rating") is not None and row.get("is_active") is not False and not row.get("inactive_at")
+        }
+    except Exception as exc:
+        raise LeagueLivePersistenceError("Cannot load ladder ratings. Reload the league before building courts.") from exc
+
+
+def _verified_club_roster(
+    supabase: Any, *, club_id: str, roster: list[dict[str, Any]], league_name: str | None = None,
+) -> list[dict[str, Any]]:
     normalized = normalize_league_live_roster(roster)
     requested_ids = [int(row["player_id"]) for row in normalized]
     if not requested_ids:
@@ -393,16 +423,22 @@ def _verified_club_roster(supabase: Any, *, club_id: str, roster: list[dict[str,
     missing = sorted(set(requested_ids) - set(verified))
     if missing:
         raise LeagueLiveDomainError(f"Roster contains player IDs outside this club: {missing}.")
-    return [
-        {
-            **row,
-            "player_name": _clean_text(verified[int(row["player_id"])].get("name"), limit=160) or row["player_name"],
-            "rating": verified[int(row["player_id"])].get("rating")
-            if verified[int(row["player_id"])].get("rating") is not None
-            else verified[int(row["player_id"])].get("rating_jupr", row.get("rating")),
-        }
-        for row in normalized
-    ]
+    seeds = _ladder_seeds(supabase, club_id=club_id, league_name=league_name, player_ids=requested_ids)
+    for row in normalized:
+        pid = row["player_id"]
+        player = verified[pid]
+        row["player_name"] = _clean_text(player.get("name"), limit=160) or row["player_name"]
+        rating = player.get("rating")
+        if seeds is not None:
+            # No client-supplied seed or generic 3.0 default for a new ladder player.
+            rating = seeds.get(pid, rating)
+            if rating is None or not math.isfinite(float(rating)) or float(rating) <= 0:
+                raise LeagueLiveDomainError(
+                    f"Enter and confirm a starting JUPR for {row['player_name']} before building ladder courts."
+                )
+            rating = float(rating)
+        row["rating"] = rating if rating is not None else player.get("rating_jupr", row.get("rating"))
+    return normalized
 
 
 def canonical_league_live_game_preview(session_row: dict[str, Any]) -> dict[str, Any]:
@@ -460,6 +496,7 @@ def _roster_with_actual_game_players(
     supabase: Any,
     *,
     club_id: str,
+    league_name: str | None = None,
     roster: list[dict[str, Any]],
     matches: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -478,6 +515,7 @@ def _roster_with_actual_game_players(
     verified = _verified_club_roster(
         supabase,
         club_id=club_id,
+        league_name=league_name,
         roster=[{"player_id": player_id, "player_name": f"Player {player_id}", "status": "bench"} for player_id in new_ids],
     )
     return normalized + [
@@ -811,6 +849,7 @@ def suggest_admin_league_live_roster(
     supabase: Any,
     *,
     club_id: str,
+    league_name: str | None = None,
     roster: list[dict[str, Any]],
     court_sizes: list[int] | None = None,
     prefer_keep_player_ids: list[Any] | None = None,
@@ -820,12 +859,17 @@ def suggest_admin_league_live_roster(
     session_id: str | None = None,
 ) -> dict[str, Any]:
     _ensure_live_domain_enabled()
-    canonical_roster = _verified_club_roster(supabase, club_id=club_id, roster=roster)
     # Existing sessions keep their saved courts and remain operable. A new
     # rating-seeded lineup must use reviewed estimates for unplayed profiles.
     saved_session = (
         _fetch_session_row(supabase, club_id=str(club_id), session_id=str(session_id))
         if session_id else None
+    )
+    saved_league = (saved_session or {}).get("league_name")
+    if saved_league and league_name and saved_league != league_name:
+        raise LeagueLiveDomainError("The saved session belongs to a different league.")
+    canonical_roster = _verified_club_roster(
+        supabase, club_id=club_id, roster=roster, league_name=saved_league or league_name,
     )
     _require_new_roster_starting_ratings(
         supabase, club_id=str(club_id), roster=canonical_roster,
@@ -875,7 +919,9 @@ def build_admin_league_live_round_plan(
         if not isinstance(incoming_players, list):
             raise LeagueLiveDomainError("Attendance players must be a list of club player profiles.")
         resolved_roster_change["players"] = (
-            _verified_club_roster(supabase, club_id=club_id, roster=incoming_players)
+            _verified_club_roster(
+                supabase, club_id=club_id, roster=incoming_players, league_name=session_row.get("league_name"),
+            )
             if incoming_players else []
         )
     elif resolved_roster_change:
@@ -885,25 +931,12 @@ def build_admin_league_live_round_plan(
         incoming_id = _safe_int(incoming.get("player_id", incoming.get("id")))
         if incoming_id is None or incoming_id <= 0:
             raise LeagueLiveDomainError("Roster change requires a positive incoming player ID.")
-        try:
-            verified = _first_row(
-                supabase.table("players")
-                .select("*")
-                .eq("club_id", str(club_id))
-                .eq("id", int(incoming_id))
-                .limit(1)
-                .execute()
-            )
-        except Exception as exc:
-            raise LeagueLivePersistenceError("Unable to verify the incoming roster player.") from exc
-        if verified is None:
-            raise LeagueLiveDomainError("Incoming roster player does not belong to this club.")
+        verified = _verified_club_roster(
+            supabase, club_id=club_id, league_name=session_row.get("league_name"),
+            roster=[{"player_id": incoming_id, "player_name": f"Player {incoming_id}"}],
+        )[0]
         resolved_roster_change["player"] = {
-            "player_id": int(incoming_id),
-            "player_name": _clean_text(verified.get("name"), limit=160),
-            "rating": verified.get("rating")
-            if verified.get("rating") is not None
-            else verified.get("rating_jupr", 1200.0),
+            key: verified[key] for key in ("player_id", "player_name", "rating")
         }
 
     if resolved_roster_change:
@@ -950,7 +983,8 @@ def build_admin_league_live_round_plan(
     else:
         series_matches = validate_league_series_matches(matches, match_structure=match_structure)
     planning_roster = _roster_with_actual_game_players(
-        supabase, club_id=club_id, roster=_as_list(session_row.get("roster_json")), matches=series_matches,
+        supabase, club_id=club_id, league_name=session_row.get("league_name"),
+        roster=_as_list(session_row.get("roster_json")), matches=series_matches,
     )
     result = build_league_live_round_plan(
         session_id=str(session_id),
@@ -999,6 +1033,7 @@ def prepare_admin_league_live_session_create(
         supabase,
         club_id=str(club_id),
         roster=list(roster or []),
+        league_name=clean_league,
     )
     require_starting_rating_review(
         supabase,
@@ -1245,7 +1280,9 @@ def create_admin_league_live_session(
         player_ids=[int(row["player_id"]) for row in planned_roster],
         match_format="doubles",
     )
-    current_roster = _verified_club_roster(supabase, club_id=str(club_id), roster=planned_roster)
+    current_roster = _verified_club_roster(
+        supabase, club_id=str(club_id), roster=planned_roster, league_name=payload.get("league_name"),
+    )
     if any(
         current.get("rating") != planned.get("rating")
         or current.get("player_name") != planned.get("player_name")
@@ -1339,6 +1376,7 @@ def update_admin_league_live_session_snapshot(
         supabase,
         club_id=str(club_id),
         roster=_as_list(requested_roster),
+        league_name=before.get("league_name"),
     )
     _require_new_roster_starting_ratings(
         supabase, club_id=str(club_id), roster=canonical_roster,
@@ -1749,7 +1787,8 @@ def save_admin_league_live_published_scores(
         round_number=safe_round,
     )
     retained_roster = _roster_with_actual_game_players(
-        supabase, club_id=club_id, roster=_as_list(session_row.get("roster_json")), matches=matches_list,
+        supabase, club_id=club_id, league_name=session_row.get("league_name"),
+        roster=_as_list(session_row.get("roster_json")), matches=matches_list,
     )
     session_patch = {
         "status": "active",

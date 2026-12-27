@@ -264,6 +264,7 @@ class AdminLeagueLiveRoundSaveRequest(BaseModel):
 
 
 class AdminLeagueLiveRosterSuggestionRequest(BaseModel):
+    league_name: str | None = Field(default=None, min_length=1, max_length=120)
     session_id: str | None = Field(default=None, max_length=120)
     roster: list[dict[str, Any]] = Field(default_factory=list)
     court_sizes: list[int] = Field(default_factory=list)
@@ -582,6 +583,7 @@ def install_admin_league_manager_routes(app, *, get_supabase_client) -> None:
                 supabase,
                 club_id=str(club_id),
                 roster=payload.roster,
+                league_name=payload.league_name,
                 court_sizes=payload.court_sizes,
                 prefer_keep_player_ids=payload.prefer_keep_player_ids,
                 bench_player_ids=payload.bench_player_ids,
