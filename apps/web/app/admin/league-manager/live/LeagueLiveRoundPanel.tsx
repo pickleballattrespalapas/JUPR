@@ -515,8 +515,8 @@ function selectedSessionRosterPayload(
       return [{
         player_id: Number(leagueRow.player_id),
         player_name: leagueRow.player_name,
-        rating: leagueRow.rating,
-        rating_jupr: leagueRow.rating_jupr,
+        rating: leagueRow.rating ?? (detail?.league.uses_ladder_ratings ? leagueRow.overall_rating : null),
+        rating_jupr: leagueRow.rating_jupr ?? (detail?.league.uses_ladder_ratings ? leagueRow.overall_rating_jupr : null),
         wins: leagueRow.wins,
         losses: leagueRow.losses,
         matches_played: leagueRow.matches_played
@@ -872,13 +872,32 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     () => (detail?.roster || []).filter((row) => row.in_league),
     [detail?.roster]
   );
+  const ladderRatings = useMemo(() => {
+    if (!detail?.league.uses_ladder_ratings) return undefined;
+    const ratings = new Map<number, number>();
+    for (const row of detail.roster || []) {
+      if (row.rating != null) ratings.set(Number(row.player_id), row.rating);
+    }
+    return ratings;
+  }, [detail]);
+  const seedPlayers = useMemo(() => !ladderRatings ? knownPlayers : knownPlayers.map(player => {
+    const rating = ladderRatings.get(Number(player.id));
+    return rating == null ? player : { ...player, rating, rating_jupr: rating / 400 };
+  }), [knownPlayers, ladderRatings]);
+  function seedLabel(player: PublicPlayer) {
+    if (!ladderRatings) return playerJuprLabel(player);
+    const rating = ladderRatings.get(Number(player.id));
+    if (rating != null) return (rating / 400).toFixed(3) + " ladder";
+    const overall = player.rating_jupr ?? (player.rating == null ? null : Number(player.rating) / 400);
+    return overall == null ? "Starting rating required" : Number(overall).toFixed(3) + " overall";
+  }
   const selectedSessionPlayers = useMemo(() => {
-    const byId = new Map(knownPlayers.map((player) => [Number(player.id), player]));
+    const byId = new Map(seedPlayers.map((player) => [Number(player.id), player]));
     return attendeePlayerIds.flatMap((playerId) => {
       const player = byId.get(Number(playerId));
       return player ? [player] : [];
     });
-  }, [knownPlayers, attendeePlayerIds]);
+  }, [seedPlayers, attendeePlayerIds]);
   const startingReviewKey = JSON.stringify([clubId, leagueName, accessToken, [...attendeePlayerIds].sort((a, b) => a - b), requestedStartingRatings]);
   const startingRatingsReady = startingReviewState.key === startingReviewKey && startingReviewState.ready;
   const rosterPlayerIds = useMemo(() => new Set(sessionRoster.map((row) => Number(row.player_id))), [sessionRoster]);
@@ -887,11 +906,11 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
   const arrivalReviewKey = JSON.stringify([clubId, loadedSessionId, accessToken, [...newArrivalIds].sort((a, b) => a - b)]);
   const arrivalRatingsReady = !newArrivalIds.length || (arrivalReviewState.key === arrivalReviewKey && arrivalReviewState.ready);
   const gamePlayerOptions = useMemo(() => {
-    const byId = new Map(knownPlayers.map(player => [Number(player.id), { id: Number(player.id), name: player.name, rating: player.rating }]));
+    const byId = new Map(seedPlayers.map(player => [Number(player.id), { id: Number(player.id), name: player.name, rating: player.rating }]));
     for (const row of sessionRoster) byId.set(Number(row.player_id), { id: Number(row.player_id), name: row.player_name, rating: row.rating });
     for (const player of guestPlayers) byId.set(player.id, { ...player, rating: player.rating });
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [knownPlayers, sessionRoster, guestPlayers]);
+  }, [seedPlayers, sessionRoster, guestPlayers]);
   const playerNamesById = new Map(gamePlayerOptions.map(player => [player.id, player.name]));
   const allPreviewMatches = (preview?.courts || []).flatMap((court) => court.matches || []);
   const activeScoreEntryCourt = (preview?.courts || []).some(court => String(court.court) === scoreEntryCourt) ? scoreEntryCourt : "";
@@ -974,7 +993,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     if (saved) setSetupDraftSaveState(writeLeagueLiveSetupDraft(setupDraftKey, { ...saved.data, ...recovery }));
   }
 
-  function restoreSetupDraft(selectedLeague: string): boolean {
+  function restoreSetupDraft(selectedLeague: string, freshDetail: AdminLeagueManagerDetailResponse): boolean {
     const key = leagueLiveSetupDraftKey(clubId, setupOperatorId, selectedLeague);
     const saved = readLeagueLiveSetupDraft(key, isLeagueLiveSetupDraft);
     hydratedSetupDraftRef.current = key;
@@ -986,6 +1005,10 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     setPastedPlayerText(draft.pastedPlayerText); setPastedPlayerResolutions(draft.pastedPlayerResolutions);
     setPasteDuplicateNames(draft.pasteDuplicateNames); setPasteResolutionCurrent(draft.pasteResolutionCurrent);
     setPastedSelectedPlayerIds(draft.pastedSelectedPlayerIds); setMissingPlayerDrafts(draft.missingPlayerDrafts);
+    // Retain manual placements but flag an unfinished draft seeded before a rating change.
+    const currentSeeds = new Map((freshDetail.roster || []).map(row => [row.player_id, row.rating ?? row.overall_rating]));
+    const changedSeeds = freshDetail.league.uses_ladder_ratings && draft.sessionRoster.some(row =>
+      currentSeeds.has(row.player_id) && currentSeeds.get(row.player_id) !== row.rating);
     setSessionRoster(draft.sessionRoster); setRosterSuggestion(draft.rosterSuggestion); setCourts(draft.courts);
     setBenchOverrideIds(draft.benchOverrideIds); setBenchOverrideReason(draft.benchOverrideReason);
     if (draft.createRecovery) setCreateRecovery(draft.createRecovery);
@@ -995,11 +1018,13 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
       for (const player of current) byId.set(Number(player.id), player);
       return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
     });
-    setWorkflowStep(draft.workflowStep);
+    setWorkflowStep(changedSeeds && !draft.createRecovery ? 2 : draft.workflowStep);
     setSetupDraftRestored(true);
     // Starting-rating eligibility and preview are revalidated against the API;
     // the operator's selected players and arranged positions stay intact.
-    setMessage("Restored your unfinished setup. Review the saved date and continue where you left off.");
+    setMessage(changedSeeds && !draft.createRecovery
+      ? "Ladder ratings have changed. Rebuild courts from the restored attendance before starting."
+      : "Restored your unfinished setup. Review the saved date and continue where you left off.");
     return true;
   }
 
@@ -1379,7 +1404,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     }));
     setDetail(current => current ? { ...current, roster: (current.roster || []).map(player => {
       const rating = ratings.get(player.player_id);
-      return rating == null ? player : { ...player, overall_rating: rating * 400, overall_rating_jupr: rating, ...(player.matches_played ? {} : { rating: rating * 400, rating_jupr: rating }) };
+      return rating == null ? player : { ...player, overall_rating: rating * 400, overall_rating_jupr: rating, ...(current.league.uses_ladder_ratings || player.matches_played ? {} : { rating: rating * 400, rating_jupr: rating }) };
     }) } : current);
     invalidateFlexRosterPlan("Starting estimates confirmed. Build courts using the reviewed ratings.");
     setWorkflowStep(2);
@@ -1647,6 +1672,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     return requestJson<LeagueLiveRosterSuggestion>(`/admin/clubs/${encodeURIComponent(clubId)}/league-manager/live/roster-suggestion`, {
       method: "POST",
       body: JSON.stringify({
+        league_name: leagueDetail.league.league_name,
         roster: selectedSessionRosterPayload(leagueDetail, knownPlayers, selectedIds),
         bench_player_ids: requestedBenchIds,
         bench_override_reason: requestedBenchReason || null,
@@ -1768,7 +1794,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
       setDetail(payload);
       setMatchStructure(matchStructureFromDetail(payload));
       setLoadedLeagueName(selectedLeague);
-      if (restoreSetupDraft(selectedLeague)) return;
+      if (restoreSetupDraft(selectedLeague, payload)) return;
       if (participationModeFromDetail(payload) === "flex") {
         setAttendeePlayerIds([]);
         setRosterSuggestion(null);
@@ -2799,6 +2825,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
     const additions = selectedIds.filter(id => !rosterPlayerIds.has(id)).map(id => {
       const player = gamePlayerOptions.find(row => row.id === id);
       if (!player) throw new Error("A selected player could not be found. Reload the session before continuing.");
+      if (ladderRatings && player.rating == null) throw new Error(`Confirm a starting JUPR for ${player.name} before adding them.`);
       return { player_id: id, player_name: player.name, rating: player.rating ?? 1200 };
     });
     let sizes: number[] | undefined;
@@ -3439,18 +3466,21 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
 
           <section style={{ marginTop: "1rem" }}>
             <h3>League roster</h3>
+            {ladderRatings && <p>Courts use this ladder’s rating first, then overall JUPR. Confirm a starting rating for new players before building courts.</p>}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "0.35rem" }}>
               {activeLeagueMembers.map((row) => (
                 <label key={row.player_id} style={{ display: "flex", gap: "0.45rem", alignItems: "center" }}>
                   <input type="checkbox" checked={attendeePlayerIds.includes(Number(row.player_id))} onChange={(event) => changeFlexAttendance(Number(row.player_id), event.target.checked)} disabled={busy} />
-                  {row.player_name}{row.overall_rating_jupr == null ? "" : ` · ${Number(row.overall_rating_jupr).toFixed(2)}`}
+                  {row.player_name}{ladderRatings
+                    ? ` · ${seedLabel({ id: row.player_id, name: row.player_name, rating: row.overall_rating })}`
+                    : row.overall_rating_jupr == null ? "" : ` · ${Number(row.overall_rating_jupr).toFixed(2)}`}
                 </label>
               ))}
             </div>
             <label style={{ display: "block", marginTop: "0.75rem" }}>Add an existing club player, including a non-roster player<br />
               <SearchablePlayerSelect aria-label="Add an existing club player, including a non-roster player" value="" onValueChange={playerValue => { if (playerValue) { appendSelectedPlayerIds([Number(playerValue)]); invalidateFlexRosterPlan("Existing club player added. Build fresh courts when the player list is final."); } }} disabled={busy} style={inputStyle}>
                 <option value="">Choose an existing player…</option>
-                {knownPlayers.filter((player) => !attendeePlayerIds.includes(Number(player.id))).map((player) => <option key={String(player.id)} value={String(player.id)}>{player.name} · {playerJuprLabel(player)} · ID {player.id}</option>)}
+                {knownPlayers.filter((player) => !attendeePlayerIds.includes(Number(player.id))).map((player) => <option key={String(player.id)} value={String(player.id)}>{player.name} · {seedLabel(player)} · ID {player.id}</option>)}
               </SearchablePlayerSelect>
             </label>
           </section>
@@ -3497,10 +3527,11 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
           <section style={{ marginTop: "1rem" }}>
             <h3>Session player order ({selectedSessionPlayers.length})</h3>
             <p style={{ color: "#475569" }}>This is the live-order source. Late arrivals added between rounds append to the order; substitutions replace the selected ordered player.</p>
-            {selectedSessionPlayers.length ? <ol>{selectedSessionPlayers.map((player) => <li key={String(player.id)} style={{ marginBottom: "0.35rem" }}>{player.name} · {playerJuprLabel(player)} <button type="button" onClick={() => removeSelectedPlayer(Number(player.id))} disabled={busy} style={{ ...ghostButtonStyle, padding: "0.2rem 0.55rem", marginLeft: "0.5rem" }}>Remove</button></li>)}</ol> : <p>No players selected.</p>}
+            {selectedSessionPlayers.length ? <ol>{selectedSessionPlayers.map((player) => <li key={String(player.id)} style={{ marginBottom: "0.35rem" }}>{player.name} · {seedLabel(player)} <button type="button" onClick={() => removeSelectedPlayer(Number(player.id))} disabled={busy} style={{ ...ghostButtonStyle, padding: "0.2rem 0.55rem", marginLeft: "0.5rem" }}>Remove</button></li>)}</ol> : <p>No players selected.</p>}
           </section>
           {!sessionIsCurrentLeague && apiBase && attendeePlayerIds.length ? <StartingRatingReview
             key={startingReviewKey}
+            ladderRatings={ladderRatings}
             apiBase={apiBase} clubId={clubId} accessToken={accessToken || ""}
             playerIds={attendeePlayerIds} requestedRatings={requestedStartingRatings} matchFormat="doubles"
             disabled={busy || creatingMissingPlayers}
@@ -3521,6 +3552,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
           <p style={{ color: "#475569" }}>Review the rating-seeded roster and bench, validate each court, then preview the exact teams and match slots before creating or updating the persisted session.</p>
           {!sessionIsCurrentLeague && !startingRatingsReady && apiBase ? <div id="league-live-starting-rating-review"><StartingRatingReview
             key={startingReviewKey}
+            ladderRatings={ladderRatings}
             apiBase={apiBase} clubId={clubId} accessToken={accessToken || ""}
             playerIds={attendeePlayerIds} requestedRatings={requestedStartingRatings} matchFormat="doubles"
             disabled={busy}
@@ -3710,6 +3742,7 @@ export default function LeagueLiveRoundPanel({ apiBase, clubId, selectedLeagueNa
             />
             {newArrivalIds.length && apiBase ? <StartingRatingReview
               key={arrivalReviewKey}
+              ladderRatings={ladderRatings}
               apiBase={apiBase} clubId={clubId} accessToken={accessToken || ""}
               playerIds={newArrivalIds} matchFormat="doubles" disabled={busy}
               onReady={ready => setArrivalReviewState({ key: arrivalReviewKey, ready })}

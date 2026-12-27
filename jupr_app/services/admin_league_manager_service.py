@@ -233,11 +233,26 @@ def build_admin_league_schedule_preview(schedule_config: Any, *, league_name: An
     }
 
 
+def uses_ladder_ratings(row: dict[str, Any]) -> bool:
+    """Only rating-based doubles ladders seed from this league's history."""
+    rules = _json_value(row.get("rules_config"), {})
+    rules = rules if isinstance(rules, dict) else {}
+    if str(row.get("match_format") or "doubles").casefold() != "doubles" or uses_overall({**row, "rules_config": rules}):
+        return False
+    overview = rules.get("overview") or {}
+    kind = (overview.get("league_format") if isinstance(overview, dict) else None) or rules.get("league_format")
+    if kind:
+        return str(kind).strip().casefold() == "ladder"
+    # Older ladders predate the format selector.
+    return any("ladder" in str(row.get(key) or "").casefold() for key in ("league_type", "league_name"))
+
+
 def _league_row_payload(row: dict[str, Any]) -> dict[str, Any]:
     league_name = _clean_text(row.get("league_name"), limit=120)
     return {
         "league_id": _clean_text(row.get("id") or row.get("league_id"), limit=160),
         "league_name": league_name,
+        "uses_ladder_ratings": uses_ladder_ratings(row),
         "league_type": _clean_text(row.get("league_type"), limit=80) or "Standard",
         "match_format": "singles" if str(row.get("match_format") or "").strip().casefold() == "singles" else "doubles",
         "description": _clean_text(row.get("description"), limit=2000),
@@ -306,7 +321,7 @@ def _league_standings(
     *,
     club_id: str,
     league_name: str,
-    limit: int = 50,
+    limit: int | None = 50,
     include_inactive: bool = False,
     metadata: dict | None = None,
 ) -> list[dict[str, Any]]:
@@ -319,7 +334,9 @@ def _league_standings(
             .eq("league_name", str(league_name))
             .execute()
         )
-    except Exception:
+    except Exception as exc:
+        if metadata and uses_ladder_ratings(metadata):
+            raise RuntimeError("Cannot load the ladder ratings. Reload the league.") from exc
         rows = []
     unified = uses_overall(metadata)
     if unified and rows:
@@ -358,7 +375,7 @@ def _league_standings(
     standings.sort(key=lambda row: (float(row.get("rating") or 0), int(row.get("wins") or 0)), reverse=True)
     for rank, row in enumerate(standings, start=1):
         row["rank"] = rank
-    return standings[: max(1, min(int(limit), 200))]
+    return standings if limit is None else standings[: max(1, min(int(limit), 200))]
 
 
 def _league_roster(supabase: Any, *, club_id: str, league_name: str, standings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -539,6 +556,8 @@ def get_admin_league_manager_detail(supabase: Any, *, club_id: str, league_name:
         league_name=clean_league,
         metadata=league,
         include_inactive=include_inactive,
+        # The roster must include ladder members beyond the standings preview.
+        limit=None if league["uses_ladder_ratings"] else 50,
     )
     roster = _league_roster(supabase, club_id=str(club_id), league_name=clean_league, standings=standings)
     schedule_config = league.get("schedule_config")
