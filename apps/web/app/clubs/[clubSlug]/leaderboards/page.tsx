@@ -236,7 +236,7 @@ function PlayerName({ row, clubSlug }: { row: LeaderboardEntry; clubSlug: string
 }
 
 const sortLabels: Record<SortKey, string> = {
-  rank: "Standings", win_pct: "Win %", gain: "Gain", matches: "Games", wins: "Wins", rating: "Rating", name: "Name",
+  rank: "Standings", rating: "Rating", win_pct: "Win %", gain: "Gain", matches: "Games", wins: "Wins", name: "Name",
 };
 
 const sortFields: Partial<Record<SortKey, DisplayKey>> = {
@@ -245,8 +245,13 @@ const sortFields: Partial<Record<SortKey, DisplayKey>> = {
 
 const podiumTitles: Record<SortKey, string> = {
   rank: "Standings leaders", win_pct: "Best win percentage", gain: "Rating gain", matches: "Most games played",
-  wins: "Most wins", rating: "Highest rating", name: "",
+  wins: "Most wins", rating: "Rating leaders", name: "",
 };
+
+// Default rank is rating order with movement and gaps. Keep existing sort=rating links valid.
+function displaySort(sort: SortKey): Exclude<SortKey, "rank"> {
+  return sort === "rank" ? "rating" : sort;
+}
 
 // The podium, table and selected player share the same full-field placement.
 // A missing stat has no place, even if the player has a standings rank.
@@ -277,13 +282,14 @@ function Podium({ rows, clubSlug, count, selected, sort, standingsHref, ties }: 
   // A cached earlier API response only knows about rank. Never present those
   // players as leaders of another statistic while the new API rolls out.
   if (!byRank && rows.some(row => row.stat_place == null)) return null;
-  const title = podiumTitles[sort];
+  const stat = displaySort(sort);
+  const title = podiumTitles[stat];
   const groups = [1, 2, 3].map(place => ({
     place, people: rows.filter(row => placeFor(row, sort) === place),
   })).filter(group => group.people.length);
   return (
-    <Display field={sortFields[sort]}>
-      <section aria-label={title} data-testid="leaderboard-podium" data-stat={sort}>
+    <Display field={sortFields[stat]}>
+      <section aria-label={title} data-testid="leaderboard-podium" data-stat={stat}>
         <div className={styles.podiumTitle}><strong>{title}</strong></div>
         <div className={styles.podium}>
           {groups.map(({ place, people }, index) => {
@@ -337,17 +343,22 @@ function FilterInputs({ state, omit = [] }: { state: ViewState; omit?: string[] 
 }
 
 function SortControls({ clubSlug, state }: { clubSlug: string; state: ViewState }) {
+  const active = displaySort(state.sort);
+  const options = (Object.keys(sortLabels) as SortKey[]).filter(key => key !== "rank");
   return (
-    <nav className={styles.sort} aria-label="Sort standings" id="leaderboard-sort">
+    <nav className={styles.sort} aria-label="Sort leaderboard" id="leaderboard-sort">
       <strong>Sort by</strong>
-      {(Object.keys(sortLabels) as SortKey[]).map(sort => (
-        <Display key={sort} field={sortFields[sort]}>
-          <Link href={pageHref(clubSlug, state, { sort, page: 1 }, "leaderboard-sort")}
-            aria-current={state.sort === sort ? "page" : undefined}>
-            {sortLabels[sort]}
-          </Link>
-        </Display>
-      ))}
+      {options.map(key => {
+        const sort = key === "rating" ? "rank" : key;
+        return (
+          <Display key={key} field={sortFields[key]}>
+            <Link href={pageHref(clubSlug, state, { sort, page: 1 }, "leaderboard-sort")}
+              aria-current={active === key ? "page" : undefined}>
+              {sortLabels[key]}
+            </Link>
+          </Display>
+        );
+      })}
     </nav>
   );
 }
@@ -423,7 +434,8 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
   const base = `/clubs/${encodeURIComponent(clubSlug)}/leaderboards`;
   const standings = state.sort === "rank";
   const showRank = state.sort !== "name";
-  const rankField = sortFields[state.sort];
+  const activeSort = displaySort(state.sort);
+  const rankField = sortFields[activeSort];
   const snapshot = data.snapshot;
   const pinned = snapshot?.player_id == null ? "" : String(snapshot.player_id);
   const playerVisible = entries.some(row => String(row.player_id) === pinned);
@@ -439,8 +451,8 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
   const population = state.status === "all" ? data.summary.ranked_players :
     state.status === "active" ? data.summary.active_players : data.summary.inactive_players;
   const podium = data.podium ?? [];
-  const sortDirection = (sort: SortKey) => state.sort !== sort ? undefined :
-    sort === "name" || sort === "rank" ? "ascending" as const : "descending" as const;
+  const sortDirection = (sort: SortKey) => activeSort !== sort ? undefined :
+    sort === "name" ? "ascending" as const : "descending" as const;
   const leagues = data.scopes.filter(scope => scope.name !== "OVERALL");
   const past = state.leagueView === "past";
   const activeLeague = data.first_active_league ?? (past ? undefined : leagues[0]?.name);
@@ -453,7 +465,6 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
     <section className={styles.board} id="leaderboards">
       <div className={styles.heading}>
         <h1>Leaderboards</h1>
-        {hasHighlights && <a href="#highlights">Highlights ↓</a>}
       </div>
       <nav aria-label="Leaderboard groups" className={styles.tabs} data-testid="leaderboard-league-view-toggle">
         <Link data-testid="leaderboard-scope-overall" aria-current={overall ? "page" : undefined}
@@ -496,7 +507,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
       )}
       <div className={styles.tools}>
         <form key={`${state.league}-${state.status}-${state.search}-${state.season}`} className={styles.search}
-          method="get" action={base} data-testid="leaderboard-search-form">
+          method="get" action={`${base}#leaderboard-results`} data-testid="leaderboard-search-form">
           <FilterInputs state={state} omit={["q", "player"]} />
           <label>
             <span className={styles.sr}>Find player</span>
@@ -516,7 +527,33 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
           </nav>
         )}
       </div>
-      {search && <p className={styles.note}>{data.pagination.total} {data.pagination.total === 1 ? "result" : "results"} for “{search}” · <Link href={pageHref(clubSlug, state, { search: "", player: "", page: 1 })}>Clear search</Link></p>}
+
+      {hasHighlights && <section id="highlights" className={styles.highlights}>
+        <div className={styles.heading}>
+          <h2>Highlights</h2>
+          <a href={entries.length ? "#leaderboard-sort" : "#standings"}>Jump to rankings ↓</a>
+        </div>
+        {overall && settings.min_games > 0 && (
+          <p className={styles.note} data-testid="leaderboard-performance-qualification">
+            Performance cards require at least {settings.min_games} recorded game{settings.min_games === 1 ? "" : "s"} in this period. Individual cards may have additional minimums.
+          </p>
+        )}
+        <div className={styles.cards}>
+          {(overall ? settings.cards : DEFAULT_LEADERBOARD_CARDS).map(key => {
+            const card = LEADERBOARD_CARD_DETAILS[key];
+            const minimum = overall ? settings.card_options?.[key]?.minimum ?? 0 : 0;
+            const description = `${card.description}${minimum > 0 ? ` Minimum ${minimum} ${card.sample}.` : ""}`;
+            const highlight = <BarList key={key} title={LEADERBOARD_CARD_LABELS[key]} href={statLeaderboardHref(clubSlug, key, { league: state.league, leagueView: state.leagueView, status: state.status, season: state.season, search: state.search, returnTo: pageHref(clubSlug, state, {}, `stat-card-${key}`) })} description={description} rows={data.highlights[key] ?? []} value={row => highlightValue(key, row)} detail={row => highlightDetail(key, row)} clubSlug={clubSlug} />;
+            // The Overall selector is the authority for its featured cards.
+            // Table columns and default league cards retain display preferences.
+            if (overall) return highlight;
+            return card.fields.reduceRight((child, field) => <Display key={`${key}-${field}`} field={field}>{child}</Display>,
+              highlight);
+          })}
+        </div>
+      </section>}
+
+      {search && <p id="leaderboard-results" className={styles.note}>{data.pagination.total} {data.pagination.total === 1 ? "result" : "results"} for “{search}” · <Link href={pageHref(clubSlug, state, { search: "", player: "", page: 1 })}>Clear search</Link></p>}
 
       {snapshot && (
         <article id={pinned ? playerAnchor(pinned) : undefined} className={styles.snapshot} data-testid="leaderboard-player-snapshot">
@@ -530,7 +567,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
           </div>
           <dl className={styles.metrics}>
             {showRank && <Display field={rankField}>
-              <div><dt>{standings ? "Rank" : `${sortLabels[state.sort]} rank`}</dt><dd><PlayerRank row={snapshot} sort={state.sort} /></dd></div>
+              <div><dt>{`${sortLabels[activeSort]} rank`}</dt><dd><PlayerRank row={snapshot} sort={state.sort} /></dd></div>
             </Display>}
             <Display field="ratings"><div><dt>{ratingTitle}</dt><dd>{ratingLabel(snapshot.rating_jupr)}</dd></div></Display>
             <Display field="rating_changes"><div><dt>Gain</dt><dd>{signedRatingLabel(snapshot.rating_gain_jupr)}</dd></div></Display>
@@ -561,7 +598,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
         clubSlug={clubSlug} selected={pinned} sort={state.sort}
         standingsHref={pageHref(clubSlug, state, { page: 1 }, "standings")} />}
       <div id="standings" className={styles.heading}>
-        <h2>{overall ? "Overall standings" : selectedLeague || "Past leagues"}</h2>
+        <h2>{overall ? "Overall rankings" : selectedLeague || "Past leagues"}</h2>
         {(!overall || settings.show_summary) && (
           <span className={styles.note} data-testid="leaderboard-summary">{population} {population === 1 ? "player" : "players"}</span>
         )}
@@ -663,30 +700,7 @@ export default async function ClubLeaderboardPage(props: LeaderboardPageProps) {
         </nav>
       )}
 
-      {hasHighlights && <section id="highlights" className={styles.highlights}>
-        <div className={styles.heading}>
-          <h2>Highlights</h2><a href="#leaderboards">Standings ↑</a>
-        </div>
-        {overall && settings.min_games > 0 && (
-          <p className={styles.note} data-testid="leaderboard-performance-qualification">
-            Performance cards require at least {settings.min_games} recorded game{settings.min_games === 1 ? "" : "s"} in this period. Individual cards may have additional minimums.
-          </p>
-        )}
-        <div className={styles.cards}>
-          {(overall ? settings.cards : DEFAULT_LEADERBOARD_CARDS).map(key => {
-            const card = LEADERBOARD_CARD_DETAILS[key];
-            const minimum = overall ? settings.card_options?.[key]?.minimum ?? 0 : 0;
-            const description = `${card.description}${minimum > 0 ? ` Minimum ${minimum} ${card.sample}.` : ""}`;
-            const highlight = <BarList key={key} title={LEADERBOARD_CARD_LABELS[key]} href={statLeaderboardHref(clubSlug, key, { league: state.league, leagueView: state.leagueView, status: state.status, season: state.season, search: state.search, returnTo: pageHref(clubSlug, state, {}, `stat-card-${key}`) })} description={description} rows={data.highlights[key] ?? []} value={row => highlightValue(key, row)} detail={row => highlightDetail(key, row)} clubSlug={clubSlug} />;
-            // The Overall selector is the authority for its featured cards.
-            // Table columns and default league cards retain display preferences.
-            if (overall) return highlight;
-            return card.fields.reduceRight((child, field) => <Display key={`${key}-${field}`} field={field}>{child}</Display>,
-              highlight);
-          })}
-        </div>
-        <a href="#leaderboards">Back to top ↑</a>
-      </section>}
+      {hasHighlights && <a href="#leaderboards">Back to top ↑</a>}
     </section>
   );
 }

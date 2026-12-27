@@ -34,7 +34,7 @@ test("the active default, podium and highlighted standing follow the selected po
   await snapshotLink.click();
   await expect(page).toHaveURL(/player=/);
   const snapshot = page.getByTestId("leaderboard-player-snapshot");
-  await expect(snapshot).toContainText("Rank");
+  await expect(snapshot).toContainText("Rating rank");
   await expect(snapshot).toContainText(payload.leaderboard[0].player_name);
   await expect(rows.first()).toHaveAttribute("data-selected", "true");
   await expect(snapshot.getByRole("link", { name: /Player profile/ })).toHaveAttribute("href", /\/players\//);
@@ -53,7 +53,8 @@ test("search and pagination preserve rank and the league picker is reachable", a
   await expect(page.getByTestId("leaderboard-podium")).toContainText(leader);
   await page.getByRole("combobox", { name: "Find player" }).fill(leader);
   await page.getByRole("button", { name: "Search", exact: true }).click();
-  await expect(page).toHaveURL(/q=/);
+  await expect(page).toHaveURL(/q=.*#leaderboard-results$/);
+  await expect(page.locator("#leaderboard-results")).toBeInViewport();
   await expect(page.getByTestId("leaderboard-player-snapshot")).toContainText(leader);
   await expect(page.getByTestId("leaderboard-podium")).toHaveCount(0);
   const active = page.getByTestId("leaderboard-scope-league");
@@ -65,8 +66,18 @@ test("search and pagination preserve rank and the league picker is reachable", a
 });
 
 test("category ranks match the podium across pages and player summaries", async ({ page }) => {
+  test.slow(); // Each category loads two pages and a player summary from staging.
   await page.goto(`${url}?status=all&per_page=1`, { waitUntil: "domcontentloaded" });
-  const controls = page.getByRole("navigation", { name: "Sort standings" });
+  const controls = page.getByRole("navigation", { name: "Sort leaderboard" });
+  await expect(controls.getByRole("link").first()).toHaveText("Rating");
+  await expect(controls.getByRole("link", { name: "Rating", exact: true })).toHaveCount(1);
+  await expect(controls.getByRole("link", { name: "Standings", exact: true })).toHaveCount(0);
+  await expect(controls.locator('[aria-current="page"]')).toHaveText("Rating");
+  if (await page.locator("#highlights").count()) {
+    await expect(page.locator("#highlights ~ #leaderboard-sort")).toBeVisible();
+    await page.getByRole("link", { name: /Jump to rankings/ }).click();
+    await expect(controls).toBeInViewport();
+  }
   const podium = page.getByTestId("leaderboard-podium");
   const row = page.getByTestId("leaderboard-row").first();
   for (const [label, stat] of [["Games", "matches"], ["Win %", "win_pct"], ["Gain", "gain"], ["Wins", "wins"], ["Rating", "rating"]]) {
@@ -75,18 +86,21 @@ test("category ranks match the podium across pages and player summaries", async 
     await link.click();
     await expect(link).toHaveAttribute("aria-current", "page");
     await expect(podium).toHaveAttribute("data-stat", stat);
-    await expect(row.locator("td").first()).toHaveText("#1");
+    // Rating ranks also include movement arrows and their accessible descriptions.
+    const rankText = (place: string) => stat === "rating" ? new RegExp(`^${place}(?!\\d)`) : place;
+    await expect(row.locator("td").first()).toHaveText(rankText("#1"));
     const first = (await row.locator("strong").first().innerText()).trim();
     await expect(podium).toContainText(first);
     await page.getByTestId("leaderboard-pagination").getByRole("link", { name: "Next" }).click();
     await expect(page).toHaveURL(/page=2(?:&|#|$)/);
     await expect(podium).toContainText(first);
     const secondPlace = await podium.locator('[data-place="1"] a').count() > 1 ? "#1" : "#2";
-    await expect(row.locator("td").first()).toHaveText(secondPlace);
+    const expectedRank = rankText(secondPlace);
+    await expect(row.locator("td").first()).toHaveText(expectedRank);
     await row.getByRole("link", { name: /^Show standing for / }).click();
     const summary = page.getByTestId("leaderboard-player-snapshot");
     await expect(summary.locator("dt").first()).toHaveText(`${label} rank`);
-    await expect(summary.locator("dd").first()).toHaveText(secondPlace);
+    await expect(summary.locator("dd").first()).toHaveText(expectedRank);
     await summary.getByRole("link", { name: "Clear", exact: true }).click();
     await expect(summary).toHaveCount(0);
   }
@@ -98,7 +112,9 @@ test("category ranks match the podium across pages and player summaries", async 
 test("leaderboard has explicit filtered-empty and API-error states", async ({ page }) => {
   await page.goto(`${url}?status=all&q=__jupr_no_player_7a9f31__`, { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("leaderboard-filter-empty-state")).toContainText("No players match");
-  await page.goto("/clubs/__jupr_missing_club_7a9f31__/leaderboards", { waitUntil: "domcontentloaded" });
+  // A missing club stops at the site-wide 404 before the leaderboard can render.
+  await page.goto(`${url}?season=__jupr_missing_season_7a9f31__`, { waitUntil: "domcontentloaded" });
+  await expect(page.locator('#leaderboard-sort [aria-current="page"]')).toHaveText("Rating");
   await expect(page.getByTestId("leaderboard-error-state")).toContainText("Leaderboards are unavailable right now");
   await expect(page.getByTestId("leaderboard-error-state")).toContainText("Please try again shortly");
 });
