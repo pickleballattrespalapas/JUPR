@@ -26,6 +26,7 @@ export type StartingRatingReviewProps = {
   accessToken: string | null | undefined;
   playerIds: number[];
   requestedRatings?: Record<string, string>;
+  ladderRatings?: ReadonlyMap<number, number>;
   matchFormat?: "doubles" | "singles";
   onReady: (ready: boolean, rows: StartingRatingReviewRow[]) => void;
   onConfirmed?: (rows: StartingRatingReviewRow[]) => void;
@@ -56,7 +57,7 @@ function displayRating(value: number | null): string {
   return value == null || !Number.isFinite(value) ? "Not set" : value.toFixed(3).replace(/0+$/, "").replace(/\.$/, ".0");
 }
 
-export function StartingRatingReview({ apiBase, clubId, accessToken, playerIds, requestedRatings = {}, matchFormat = "doubles", onReady, onConfirmed, disabled = false, title = "Review starting ratings" }: StartingRatingReviewProps) {
+export function StartingRatingReview({ apiBase, clubId, accessToken, playerIds, ladderRatings, requestedRatings = {}, matchFormat = "doubles", onReady, onConfirmed, disabled = false, title = "Review starting ratings" }: StartingRatingReviewProps) {
   const sectionId = useId();
   const idsKey = JSON.stringify([...new Set(playerIds)].sort((a, b) => a - b));
   const requestsKey = JSON.stringify(Object.fromEntries(Object.entries(requestedRatings).filter(([id]) => playerIds.includes(Number(id))).sort(([a], [b]) => a.localeCompare(b))));
@@ -160,12 +161,17 @@ export function StartingRatingReview({ apiBase, clubId, accessToken, playerIds, 
   if (!ids.length) return null;
   return <section className={styles.panel} aria-labelledby={sectionId} aria-busy={loading || saving}>
     <h3 id={sectionId}>{title}</h3>
-    <p className={styles.help}>Players with no rated {matchFormat} history need a confirmed starting estimate before rated play. Players with rated history use their calculated PCS JUPR.</p>
+    <p className={styles.help}>Players with no rated {matchFormat} history need a confirmed starting estimate before rated play. {ladderRatings ? "Courts use the ladder rating when available, then overall JUPR." : "Players with rated history use their calculated PCS JUPR."}</p>
     {loading ? <p role="status" className={styles.status}>Checking {matchFormat} rating history…</p> : null}
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
     {savedNotice && !loading && !error ? <p role="status" className={styles.status}>Starting estimates saved.</p> : null}
-    {established.length ? <details><summary>{established.length} {established.length === 1 ? "player has" : "players have"} rated history — calculated JUPR will be used</summary>
-      <ul>{established.map(row => <li key={row.player_id}>{row.name}: JUPR {displayRating(row.rating_jupr)} · {row.rated_matches} rated {row.rated_matches === 1 ? "game" : "games"}</li>)}</ul>
+    {established.length ? <details><summary>{established.length} {established.length === 1 ? "player has" : "players have"} rated history{ladderRatings ? "" : " — calculated JUPR will be used"}</summary>
+      <ul>{established.map(row => {
+        const ladder = ladderRatings?.get(row.player_id);
+        return <li key={row.player_id}>{row.name}: {ladder == null
+          ? <>{ladderRatings ? "Overall " : ""}JUPR {displayRating(row.rating_jupr)}</>
+          : <>Ladder JUPR {displayRating(ladder / 400)}</>} · {row.rated_matches} rated {row.rated_matches === 1 ? "game" : "games"}</li>;
+      })}</ul>
     </details> : null}
     <div className={styles.rows}>{estimates.map(row => <div className={styles.row} key={row.player_id}>
       <div>

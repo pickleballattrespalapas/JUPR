@@ -201,6 +201,17 @@ export default function LeagueRosterPanel({ apiBase, clubId, status, initialLeag
   const visibleSelectable = visibleRows.filter(rowSelectable).map((row) => row.player_id);
   const allVisibleSelected = Boolean(visibleSelectable.length && visibleSelectable.every((id) => selectedIds.includes(id)));
   const unified = detail?.league.rules_config?.rating_mode === "overall_stats";
+  const ladder = detail?.league.uses_ladder_ratings;
+  function rosterRating(row: AdminLeagueManagerRosterRow) {
+    if (ladder) {
+      if (row.rating_jupr != null) return row.rating_jupr.toFixed(3) + " ladder";
+      if (row.overall_rating_jupr != null) return row.overall_rating_jupr.toFixed(3) + " overall";
+      return "Starting rating required";
+    }
+    const overall = row.overall_rating_jupr?.toFixed(2) ?? "—";
+    return unified ? overall : overall + " / " + (row.rating_jupr?.toFixed(2) ?? "—");
+  }
+
   const rosterMutable = detail?.capabilities?.roster_mutable !== false;
 
   if (!status.enabled) {
@@ -244,10 +255,10 @@ export default function LeagueRosterPanel({ apiBase, clubId, status, initialLeag
 
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "650px" }}>
-              <thead><tr>{rosterMutable ? <th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Select</th> : null}<th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Player</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Membership</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>{unified ? "Overall rating" : "Overall / league JUPR"}</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Record</th></tr></thead>
+              <thead><tr>{rosterMutable ? <th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Select</th> : null}<th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Player</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Membership</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>{ladder ? "Ladder seed" : unified ? "Overall rating" : "Overall / league JUPR"}</th><th style={{ textAlign: "left", padding: "0.5rem", borderBottom: "1px solid #cbd5e1" }}>Record</th></tr></thead>
               <tbody>{visibleRows.map((row: AdminLeagueManagerRosterRow) => {
                 const selected = selectedIds.includes(row.player_id);
-                return <tr key={row.player_id}>{rosterMutable ? <td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}><input aria-label={`Select ${row.player_name}`} type="checkbox" checked={selected} disabled={!rowSelectable(row)} onChange={(event) => { setSelectedIds((current) => event.target.checked ? [...current, row.player_id] : current.filter((id) => id !== row.player_id)); setIdempotencyKey(operationKey()); }} /></td> : null}<td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.player_name}<br /><small>#{row.player_id}{row.player_active === false ? " · hidden from leaderboards" : !hasUsableOverallRating(row) ? " · set Overall JUPR first" : ""}</small></td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.in_league ? "In league" : "Not in league"}</td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.overall_rating_jupr == null ? "—" : Number(row.overall_rating_jupr).toFixed(2)}{!unified && <> / {row.rating_jupr == null ? "—" : Number(row.rating_jupr).toFixed(2)}</>}</td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.wins ?? 0}-{row.losses ?? 0}</td></tr>;
+                return <tr key={row.player_id}>{rosterMutable ? <td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}><input aria-label={`Select ${row.player_name}`} type="checkbox" checked={selected} disabled={!rowSelectable(row)} onChange={(event) => { setSelectedIds((current) => event.target.checked ? [...current, row.player_id] : current.filter((id) => id !== row.player_id)); setIdempotencyKey(operationKey()); }} /></td> : null}<td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.player_name}<br /><small>#{row.player_id}{row.player_active === false ? " · hidden from leaderboards" : !hasUsableOverallRating(row) ? " · set Overall JUPR first" : ""}</small></td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.in_league ? "In league" : "Not in league"}</td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{rosterRating(row)}</td><td style={{ padding: "0.5rem", borderBottom: "1px solid #e2e8f0" }}>{row.wins ?? 0}-{row.losses ?? 0}</td></tr>;
               })}</tbody>
             </table>
           </div>
