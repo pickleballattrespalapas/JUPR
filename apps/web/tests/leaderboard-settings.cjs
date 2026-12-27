@@ -141,16 +141,24 @@ global.fetch = async (url, options = {}) => {
   let markup = await render({ season: seasonId });
   assert.equal(requests.at(-1).options.season, seasonId);
   const titles = [...markup.matchAll(/<h2[^>]*>(?:<a[^>]*>)?([^<]+)(?:<\/a>)?<\/h2>/g)].map(match => match[1]);
-  assert.deepEqual(titles, ["Stu", "Overall standings", "Highlights", "Most improved", "Most games played", "Best win %", "Most wins", "Best close-game record", "Best partnership", "Biggest upset"]);
+  assert.deepEqual(titles, ["Highlights", "Most improved", "Most games played", "Best win %", "Most wins", "Best close-game record", "Best partnership", "Biggest upset", "Stu", "Overall rankings"]);
   assert.doesNotMatch(markup, /data-testid="leaderboard-summary"/);
   assert.match(markup, /Sep 15, 2026 onward/);
   assert.match(markup, /Records and gain cover this period. Ratings are current/);
-  assert.match(markup, /aria-current="page">Standings/);
+  const sortNav = html => html.match(/<nav[^>]*id="leaderboard-sort"[\s\S]*?<\/nav>/)?.[0] || "";
+  const sortLinks = html => [...sortNav(html).matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map(match => match[1]);
+  const ratingSorts = ["Rating", "Win %", "Gain", "Games", "Wins", "Name"];
+  assert.deepEqual(sortLinks(markup), ratingSorts);
+  assert.match(sortNav(markup), /aria-current="page">Rating/);
+  assert.match(markup, /aria-sort="descending">Rating/);
+  assert.match(markup, /href="#leaderboard-sort">Jump to rankings ↓/);
+  assert.doesNotMatch(markup, /Standings ↑|Highlights ↓/);
   assert.match(markup, /at least 10 recorded games/);
   assert.match(markup, /Minimum 6 close games/);
   assert.match(markup, /Minimum 8 games together/);
   assert.match(markup, /Minimum 2 upset wins together/);
   const searchForm = markup.match(/<form[^>]*data-testid="leaderboard-search-form"[\s\S]*?<\/form>/)[0];
+  assert.match(searchForm, /#leaderboard-results"/);
   assert.ok(searchForm.includes(`name="season" value="${seasonId}"`), "Searching preserves the selected season");
   for (const match of markup.matchAll(/href="([^"]+)"[^>]*>(Next|Win %|See all|Share this player|view summary)<\/a>/g)) {
     assert.ok(match[1].includes(`season=${seasonId}`), `${match[2]} preserves the selected season`);
@@ -167,7 +175,10 @@ global.fetch = async (url, options = {}) => {
   data.podium = [row];
   data.movement = { basis: "day", date: "2026-10-21" };
   markup = await render({ season: seasonId, player: "2" });
-  assert.match(markup, /data-testid="leaderboard-podium"/);
+  assert.match(markup, /id="highlights"[\s\S]*leaderboard-highlight-card[\s\S]*id="leaderboard-sort"[\s\S]*leaderboard-podium[\s\S]*leaderboard-table[\s\S]*Back to top/);
+  assert.match(markup, /data-stat="rating"[\s\S]*Rating leaders/);
+  assert.match(markup, /Rating rank<\/dt><dd>#52/);
+  assert.match(markup, />Gap<\/th>/);
   assert.match(markup, /id="leaderboard-player-2"/);
   assert.match(markup, /Down 2 places/);
   assert.match(markup, /\+0\.050/);
@@ -180,6 +191,7 @@ global.fetch = async (url, options = {}) => {
   data.leaderboard = [selected];
   data.filters.search = "Lina";
   markup = await render({ q: "Lina" });
+  assert.match(markup, /id="leaderboard-results"/);
   assert.match(markup, /data-selected="true"/);
   assert.doesNotMatch(markup, /leaderboard-podium/);
   data.filters.search = "";
@@ -204,12 +216,17 @@ global.fetch = async (url, options = {}) => {
   assert.doesNotMatch(markup, /#52|Rank in the table|Down 2 places|Places gained|Gap to #|>Gap<|Top rated|Win % #1/);
   assert.match(markup, /href="#standing-2">Jump to row/);
   assert.match(markup, /aria-sort="descending">Win %/);
+  assert.deepEqual(sortLinks(markup), ratingSorts);
+  const ratingLink = sortNav(markup).match(/href="([^"]+)"[^>]*>Rating<\/a>/)[1].replaceAll("&amp;", "&");
+  assert.equal(ratingLink, `/clubs/tres-palapas/leaderboards?player=2&season=${seasonId}#leaderboard-sort`);
   for (const [key, field, value] of [
     ["matches", "match_counts", "12 games"], ["wins", "records", "8 wins"], ["gain", "rating_changes", "+0.050"],
     ["rating", "ratings", "4.200"], ["win_pct", "win_percentage", "75.0%"],
   ]) {
     data.filters.sort = key;
     const sorted = await render({ sort: key });
+    assert.deepEqual(sortLinks(sorted), ratingSorts);
+    if (key === "rating") assert.match(sortNav(sorted), /aria-current="page">Rating/);
     featured = podiumPart(sorted);
     assert.deepEqual(ranks(sorted), ["#1", "#1", "#3"], key);
     assert.ok(featured.includes(value), key);
@@ -266,7 +283,7 @@ global.fetch = async (url, options = {}) => {
   data.leaderboard_settings.cards = ["most_improved", "most_wins", "average_margin", "biggest_upset"];
   markup = await render({ season: seasonId }, { rating_changes: false });
   assert.deepEqual([...markup.matchAll(/<h2[^>]*>(?:<a[^>]*>)?([^<]+)(?:<\/a>)?<\/h2>/g)].map(match => match[1]),
-    ["Stu", "Overall standings", "Highlights", "Most improved", "Most wins", "Best average margin", "Biggest upset"],
+    ["Highlights", "Most improved", "Most wins", "Best average margin", "Biggest upset", "Stu", "Overall rankings"],
     "All four selected cards appear even when rating gains are hidden elsewhere");
   assert.doesNotMatch(markup, /<th\b[^>]*>(Gain|Gap)<\/th>/, "Showing Most improved does not enable Gain or Gap columns");
   data.leaderboard_settings.cards = savedCards;
@@ -340,10 +357,12 @@ global.fetch = async (url, options = {}) => {
     }
   }
   data.leaderboard_settings.cards = [];
-  assert.doesNotMatch(await render(), /leaderboard-highlight-card/, "An empty card selection is respected");
+  assert.doesNotMatch(await render(), /leaderboard-highlight-card|Jump to rankings|id="highlights"/, "An empty card selection is respected");
   data.selected_scope = "Ladder";
   markup = await render({ league: "Ladder", season: seasonId });
   assert.match(markup, /leaderboard-summary/);
+  assert.deepEqual(sortLinks(markup), ratingSorts);
+  assert.match(markup, /id="highlights"[\s\S]*id="leaderboard-sort"/);
   assert.match(markup, /Highest rating/);
   assert.doesNotMatch(markup, /leaderboard-period-controls/);
   const defaultLeagueCards = ["Highest rating", "Most improved", "Best win %", "Most wins"];
@@ -354,6 +373,18 @@ global.fetch = async (url, options = {}) => {
       assert.equal(renderedTitles.includes(title), title !== hiddenCard, `League card ${title} still honors ${displayField}`);
     }
   }
+
+  const originalScope = data.scope;
+  data.scope = { name: "Ladder", rating_mode: "overall_stats", standings_order: "wins_then_total_points" };
+  data.podium = [row];
+  markup = await render({ league: "Ladder" });
+  assert.deepEqual(sortLinks(markup), ["Standings", ...ratingSorts]);
+  assert.match(sortNav(markup), /aria-current="page">Standings/);
+  assert.match(sortNav(markup), /sort=rating[^"]*#leaderboard-sort">Rating/);
+  assert.match(podiumPart(markup), /Standings leaders/);
+  assert.match(markup, /Ranked by wins, then total points/);
+  data.scope = originalScope;
+  delete data.podium;
 
   data.first_active_league = "Winter";
   data.filters.league_view = "past";
@@ -458,12 +489,14 @@ global.fetch = async (url, options = {}) => {
     league: "Mixed doubles", status: "all", sort: "wins", q: "A & B", player: "15",
     season: "2026", page: "2", per_page: "10",
   });
-  assert.match(markup, /aria-label="Sort standings"/);
+  assert.match(sortNav(markup), /aria-current="page">Wins/);
   for (const status of [403, 404, 422, 429, 503]) {
     responses(status, status);
     markup = await render({ sort: "rating" });
     assert.equal(reads.length, status === 503 ? 2 : 1);
     assert.match(markup, /data-testid="leaderboard-error-state"/);
+    assert.deepEqual(sortLinks(markup), ratingSorts);
+    assert.match(sortNav(markup), /aria-current="page">Rating/);
     assert.doesNotMatch(markup, /private error/);
   }
   console.log("Overall leaderboard: 20 grouped choices, season winner cards and links, persisted card depth/minimums, generic metrics, independent Overall card visibility, preserved table/league display controls, card order, season validation and draft/publish isolation passed.");
