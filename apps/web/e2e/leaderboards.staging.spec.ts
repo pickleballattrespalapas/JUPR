@@ -66,6 +66,7 @@ test("search and pagination preserve rank and the league picker is reachable", a
 });
 
 test("category ranks match the podium across pages and player summaries", async ({ page }) => {
+  test.slow(); // Each category loads two pages and a player summary from staging.
   await page.goto(`${url}?status=all&per_page=1`, { waitUntil: "domcontentloaded" });
   const controls = page.getByRole("navigation", { name: "Sort leaderboard" });
   await expect(controls.getByRole("link").first()).toHaveText("Rating");
@@ -86,14 +87,15 @@ test("category ranks match the podium across pages and player summaries", async 
     await expect(link).toHaveAttribute("aria-current", "page");
     await expect(podium).toHaveAttribute("data-stat", stat);
     // Rating ranks also include movement arrows and their accessible descriptions.
-    await expect(row.locator("td").first()).toHaveText(/^#1(?!\d)/);
+    const rankText = (place: string) => stat === "rating" ? new RegExp(`^${place}(?!\\d)`) : place;
+    await expect(row.locator("td").first()).toHaveText(rankText("#1"));
     const first = (await row.locator("strong").first().innerText()).trim();
     await expect(podium).toContainText(first);
     await page.getByTestId("leaderboard-pagination").getByRole("link", { name: "Next" }).click();
     await expect(page).toHaveURL(/page=2(?:&|#|$)/);
     await expect(podium).toContainText(first);
     const secondPlace = await podium.locator('[data-place="1"] a').count() > 1 ? "#1" : "#2";
-    const expectedRank = new RegExp(`^${secondPlace}(?!\\d)`);
+    const expectedRank = rankText(secondPlace);
     await expect(row.locator("td").first()).toHaveText(expectedRank);
     await row.getByRole("link", { name: /^Show standing for / }).click();
     const summary = page.getByTestId("leaderboard-player-snapshot");
@@ -110,7 +112,9 @@ test("category ranks match the podium across pages and player summaries", async 
 test("leaderboard has explicit filtered-empty and API-error states", async ({ page }) => {
   await page.goto(`${url}?status=all&q=__jupr_no_player_7a9f31__`, { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("leaderboard-filter-empty-state")).toContainText("No players match");
-  await page.goto("/clubs/__jupr_missing_club_7a9f31__/leaderboards", { waitUntil: "domcontentloaded" });
+  // A missing club stops at the site-wide 404 before the leaderboard can render.
+  await page.goto(`${url}?season=__jupr_missing_season_7a9f31__`, { waitUntil: "domcontentloaded" });
+  await expect(page.locator('#leaderboard-sort [aria-current="page"]')).toHaveText("Rating");
   await expect(page.getByTestId("leaderboard-error-state")).toContainText("Leaderboards are unavailable right now");
   await expect(page.getByTestId("leaderboard-error-state")).toContainText("Please try again shortly");
 });
