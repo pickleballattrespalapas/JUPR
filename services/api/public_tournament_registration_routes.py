@@ -36,6 +36,7 @@ from jupr_app.services.public_tournament_commerce_service import (
 )
 from jupr_app.services.public_tournament_roster_service import build_public_tournament_roster_page
 from jupr_app.services.production_tournament_guard import require_production_tournament_writes
+from services.api.public_results_reads import coordinate_public_read
 from services.api.staging_write_guard import require_public_intake_or_403
 from jupr_app.services.tournament_registration_attempt_service import audited_registration_call, record_registration_attempt
 from jupr_app.domain.tournament_registration_repo import get_public_tournament_bundle
@@ -199,6 +200,7 @@ def install_public_tournament_registration_routes(
         return {"tournament_id": str(tournament["id"]), "sponsors": public_sponsors(supabase, settings.get("sponsors_json"), club_id=club_id, tournament_id=tournament_id)}
 
     @app.get("/clubs/{club_slug}/tournament-registration")
+    @coordinate_public_read(app, operation="registration-page", lane="registration")
     def get_club_tournament_registration(
         club_slug: str,
         tournament_id: str | None = Query(default=None),
