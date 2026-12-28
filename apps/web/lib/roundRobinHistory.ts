@@ -7,7 +7,7 @@ export type RoundRobinSummary = {
   completed_at: string | null;
   play_format: string;
   participant_count: number;
-  kind: "round_robin" | "moneyball";
+  kind: "round_robin" | "moneyball" | "world_cup";
   rating_mode: string;
   scoring_mode: string;
 };
@@ -18,12 +18,15 @@ export type RoundRobinHistory = {
   limit: number;
 };
 export type RoundRobinResult = RoundRobinSummary & {
+  world_cup?: import("./worldCup").CupView;
   standings: PlayGeneratorStanding[];
   standings_sort: "wins" | "points" | "differential" | "moneyball_expectations";
   rounds: Array<{
+    label?: string;
     number: number;
     status: string;
     matches: Array<{
+      court_label?: string;
       court: number | null;
       side_a: string[];
       side_b: string[];

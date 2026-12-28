@@ -171,7 +171,7 @@ def _mutate_event(supabase: Any, row: dict[str, Any], action: str,
     elif action == "select":
         event = select_generator_round(event, round_number=number)
     elif action == "advance":
-        event = advance_generator_event(event)
+        event = advance_generator_event(event, world_cup=body.get("world_cup"))
     elif action == "complete":
         event = complete_generator_event(event)
     elif action == "playoff":

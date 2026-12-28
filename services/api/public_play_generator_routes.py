@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from services.api.generator_request_models import GeneratorScoreInput, require_unique_match_ids
+from services.api.generator_request_models import GeneratorScoreInput, WorldCupAction, WorldCupSetup, require_unique_match_ids
 
 from typing import Any, Callable
 
@@ -31,7 +31,8 @@ from jupr_app.services.public_play_generator_service import (
 
 
 class PublicGeneratorPreviewRequest(BaseModel):
-    event_format: str = Field(default="standard", pattern=r"^(standard|moneyball_expectations)$")
+    event_format: str = Field(default="standard", pattern=r"^(standard|moneyball_expectations|world_cup)$")
+    world_cup: WorldCupSetup | None = None
     generator_kind: str = Field(pattern=r"^(round_robin|ladder)$")
     play_format: str = Field(pattern=r"^(singles|doubles|doubles_singles)$")
     title: str = Field(default="Play session", max_length=160)
@@ -55,6 +56,10 @@ class PublicGeneratorMutationRequest(BaseModel):
     edit_token: str = Field(min_length=1, max_length=128)
     expected_version: int = Field(ge=1)
     idempotency_key: str = Field(min_length=8, max_length=160)
+
+
+class PublicGeneratorAdvanceRequest(PublicGeneratorMutationRequest):
+    world_cup: WorldCupAction | None = None
 
 
 class PublicGeneratorDetailsRequest(PublicGeneratorMutationRequest):
@@ -204,6 +209,7 @@ def install_public_play_generator_routes(
                 scoring_mode=payload.scoring_mode,
                 rating_mode=payload.rating_mode,
                 event_format=payload.event_format,
+                world_cup=payload.world_cup.model_dump() if payload.world_cup else None,
             )
         except Exception as exc:
             raise_public_error(exc)
@@ -257,6 +263,7 @@ def install_public_play_generator_routes(
                 scoring_mode=payload.scoring_mode,
                 rating_mode=payload.rating_mode,
                 event_format=payload.event_format,
+                world_cup=payload.world_cup.model_dump() if payload.world_cup else None,
                 idempotency_key=payload.idempotency_key,
                 requester_hash=requester_hash(request),
             )
@@ -426,7 +433,7 @@ def install_public_play_generator_routes(
     def post_public_generator_advance(
         club_slug: str,
         session_key: str,
-        payload: PublicGeneratorMutationRequest,
+        payload: PublicGeneratorAdvanceRequest,
         request: Request,
     ) -> dict[str, Any]:
         require_public_writes()
@@ -435,6 +442,7 @@ def install_public_play_generator_routes(
         try:
             result = advance_public_play_generator_session(
                 supabase,
+                world_cup=payload.world_cup.model_dump() if payload.world_cup else None,
                 club_id=club_id,
                 session_key=session_key,
                 edit_token=payload.edit_token,

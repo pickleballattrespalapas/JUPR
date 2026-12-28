@@ -1650,6 +1650,8 @@ def apply_hub_command(hub: dict[str, Any], events: dict[str, dict[str, Any]], *,
         event = updated.get(session_key)
         if not event or event.get("generatorKind") != "round_robin" or event.get("status") != "active":
             raise ValueError("Choose an active round robin.")
+        if event.get("eventFormat") == "world_cup":
+            raise ValueError("Run World Cup from the generator to preserve its fixed pools and finals.")
         if session_key in _group_keys(state):
             raise ValueError("This round robin is already in the hub.")
         current = int(event.get("currentRoundNumber") or 1)

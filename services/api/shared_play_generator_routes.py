@@ -8,7 +8,7 @@ from jupr_app.services.generator_sharing_service import (
     get_shared_generator, manage_generator_sharing, mutate_shared_generator, sharing_row,
 )
 from services.api.public_play_generator_routes import (
-    PublicGeneratorMutationRequest, PublicGeneratorScoresRequest, PublicGeneratorSkipRequest,
+    PublicGeneratorAdvanceRequest, PublicGeneratorMutationRequest, PublicGeneratorScoresRequest, PublicGeneratorSkipRequest,
     PublicGeneratorRosterRequest, PublicGeneratorPlayoffRequest,
 )
 
@@ -21,6 +21,10 @@ class GeneratorSharingRequest(BaseModel):
 
 
 class SharedMutation(PublicGeneratorMutationRequest):
+    expected_version: str = Field(min_length=1, max_length=64)
+
+
+class SharedAdvance(PublicGeneratorAdvanceRequest):
     expected_version: str = Field(min_length=1, max_length=64)
 
 
@@ -82,6 +86,8 @@ def install_shared_play_generator_routes(app, *, get_club, get_supabase_client,
             if row["state"]["mode"] == "admin_play_generator":
                 require_admin_writes()
             body = payload.model_dump(exclude={"edit_token", "expected_version", "idempotency_key"})
+            if body.get("world_cup") is None:
+                body.pop("world_cup", None)
             if number is not None:
                 body["round_number"] = number
             return mutate_shared_generator(supabase, club_id=club_id, session_key=key,
@@ -114,7 +120,7 @@ def install_shared_play_generator_routes(app, *, get_club, get_supabase_client,
         return mutate(club_slug, session_key, payload, request, "select", round_number)
 
     @app.post("/clubs/{club_slug}/shared-play-generators/sessions/{session_key}/advance")
-    def advance(club_slug: str, session_key: str, payload: SharedMutation, request: Request):
+    def advance(club_slug: str, session_key: str, payload: SharedAdvance, request: Request):
         return mutate(club_slug, session_key, payload, request, "advance")
 
     @app.post("/clubs/{club_slug}/shared-play-generators/sessions/{session_key}/complete")

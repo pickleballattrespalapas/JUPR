@@ -1,5 +1,8 @@
 "use client";
 
+import { cupCount, cupCounts, cupSettings, type CupPreview } from "@/lib/worldCup";
+import { WorldCupDraw, WorldCupSetup } from "@/components/WorldCupSetup";
+
 import GeneratorResumeSessions from "@/components/GeneratorResumeSessions";
 import { readGeneratorBrowserValue, writeGeneratorBrowserValue, removeGeneratorBrowserValue, rememberGeneratorEditToken } from "@/lib/generatorBrowserStorage";
 
@@ -31,6 +34,7 @@ type Participant = {
 };
 
 type MatchRow = {
+  courtLabel?: string;
   id: string;
   round?: number;
   court?: number;
@@ -59,6 +63,7 @@ type RoundRow = {
 };
 
 type PreviewEvent = {
+  worldCup?: CupPreview;
   name: string;
   generatorKind: GeneratorKind;
   playFormat: PlayFormat;
@@ -302,7 +307,7 @@ export default function GeneratorWorkspace({
   const [title, setTitle] = useState(
     `${generatorTitle(generatorKind)} ${new Date().toISOString().slice(0, 10)}`
   );
-  const [eventFormat, setEventFormat] = useState<"standard" | "moneyball_expectations">("standard");
+  const [eventFormat, setEventFormat] = useState<"standard" | "moneyball_expectations" | "world_cup">("standard");
   const moneyball = generatorKind === "round_robin" && eventFormat === "moneyball_expectations";
   const [playFormat, setPlayFormat] = useState<PlayFormat>("doubles");
   const [standingsSort, setStandingsSort] = useState<StandingsSort>("wins");
@@ -310,6 +315,9 @@ export default function GeneratorWorkspace({
   const [ratingReviewReady, setRatingReviewReady] = useState(false);
   const [ratingMode, setRatingMode] = useState<"rated" | "unrated">("unrated");
   const [targetCount, setTargetCount] = useState(8);
+  const worldCup = generatorKind === "round_robin" && eventFormat === "world_cup";
+  const [cupDraft, setCupDraft] = useState(() => cupSettings(8));
+  const cup = cupSettings(cupCount(targetCount), cupDraft);
   const [sixPlayerMoneyballRounds, setSixPlayerMoneyballRounds] = useState<6 | 9>(6);
   const initialMixedSetup = recommendedMixedCourtSetup(8);
   const [doublesCourtCount, setDoublesCourtCount] = useState(initialMixedSetup.doublesCourtCount);
@@ -389,6 +397,7 @@ export default function GeneratorWorkspace({
       setScoringMode(generatorKind === "round_robin" ? stored.scoringMode || "scored" : "scored");
       setRatingMode(stored.ratingMode === "rated" ? "rated" : "unrated");
       setTargetCount(stored.targetCount);
+      setCupDraft(cupSettings(cupCount(stored.targetCount), stored.worldCup));
       setSixPlayerMoneyballRounds(stored.sixPlayerMoneyballRounds === 9 ? 9 : 6);
       const mixedSetup = recommendedMixedCourtSetup(stored.targetCount);
       setDoublesCourtCount(stored.doublesCourtCount || mixedSetup.doublesCourtCount);
@@ -414,6 +423,7 @@ export default function GeneratorWorkspace({
       playFormat,
       standingsSort,
       eventFormat,
+      worldCup: cupDraft,
       scoringMode,
       ratingMode,
       targetCount,
@@ -432,6 +442,7 @@ export default function GeneratorWorkspace({
     playFormat,
     standingsSort,
     eventFormat,
+    cupDraft,
     scoringMode,
     ratingMode,
     targetCount,
@@ -465,14 +476,15 @@ export default function GeneratorWorkspace({
     return {
       generator_kind: generatorKind,
       event_format: generatorKind === "round_robin" ? eventFormat : "standard",
+      ...(worldCup ? { world_cup: cup } : {}),
       play_format: playFormat,
-      standings_sort: moneyball ? "differential" : standingsSort,
+      standings_sort: worldCup ? "wins" : moneyball ? "differential" : standingsSort,
       scoring_mode: generatorKind === "round_robin" ? scoringMode : "scored",
       rating_mode: ratingMode,
       title: title.trim(),
       participant_names: participantNames,
       participant_player_ids: participantPlayerIds,
-      total_rounds: automaticSetup.totalRounds,
+      total_rounds: worldCup ? cup.pool_size - 1 : automaticSetup.totalRounds,
       // Zero lets the engine recalculate courts as late arrivals join later rounds.
       court_count: generatorKind === "round_robin" && playFormat !== "doubles_singles"
         ? 0
@@ -494,7 +506,7 @@ export default function GeneratorWorkspace({
       );
       setPreview(payload.preview);
       setMessage(
-        moneyball
+        worldCup ? "Opening pools are ready. Final groups are drawn from the saved scores." : moneyball
           ? `Fixed Moneyball schedule: ${payload.preview.rounds.length} rounds. Complete every scheduled game to decide the winner.`
           : generatorKind === "round_robin"
           ? `Starting schedule: ${payload.preview.rounds.length} rounds. Add more as needed during play.`
@@ -608,7 +620,7 @@ export default function GeneratorWorkspace({
         rows.push([
           String(round.number),
           matchFormatLabel(match, preview.playFormat),
-          String(match.court || ""),
+          match.courtLabel || String(match.court || ""),
           String(match.miniRound || ""),
           sideLabel(match.sideA || match.teamA, participants),
           "",
@@ -636,7 +648,7 @@ export default function GeneratorWorkspace({
     const blocks = preview.rounds.map((round) => {
       const lines = [`Round ${round.number}`];
       for (const match of flattenMatches(round)) {
-        const court = match.court ? `C${match.court}` : "";
+        const court = match.courtLabel || (match.court ? `C${match.court}` : "");
         const mini = match.miniRound ? `.${match.miniRound}` : "";
         lines.push(
           `${matchFormatLabel(match, preview.playFormat)} ${court}${mini} ${sideLabel(match.sideA || match.teamA, participants)}  ___ - ___  ${sideLabel(
@@ -667,6 +679,7 @@ export default function GeneratorWorkspace({
     doc.text(
       generatorKind === "ladder"
         ? "Ladder preview: Round 1 only. Later rounds depend on results."
+        : preview.worldCup ? "World Cup - opening pools. Confirm the finals after pool play."
         : `${preview.totalRounds} starting rounds - add more during play`,
       margin,
       margin + 24
@@ -715,8 +728,8 @@ export default function GeneratorWorkspace({
       <article style={cardStyle}>
         <h2 style={{ marginTop: 0 }}>1. Set up the session</h2>
         <p style={{ color: "#475569" }}>
-          Enter players in the starting order you want. Reorder them before previewing to change
-          the schedule and bye order.
+          {worldCup ? "Choose the player count and pool sizes below. Each player gets a second round robin."
+            : "Enter players in the starting order you want. Reorder them before previewing to change the schedule and bye order."}
         </p>
         <div
           style={{
@@ -741,8 +754,12 @@ export default function GeneratorWorkspace({
           {generatorKind === "round_robin" ? <label>
             Event format<br />
             <select aria-label="Event format" value={eventFormat} onChange={event => {
-              const format = event.target.value as "standard" | "moneyball_expectations";
+              const format = event.target.value as "standard" | "moneyball_expectations" | "world_cup";
               setEventFormat(format);
+              if (format === "world_cup") {
+                setPlayFormat("doubles"); setScoringMode("scored");
+                setTargetCount(cupCount(targetCount));
+              }
               if (format === "moneyball_expectations") {
                 setPlayFormat("doubles"); setScoringMode("scored");
                 if (targetCount !== 6 && targetCount % 4 !== 0 && targetCount % 4 !== 1) setTargetCount(8);
@@ -750,6 +767,7 @@ export default function GeneratorWorkspace({
               invalidatePreview();
             }} style={inputStyle}>
               <option value="standard">Standard round robin</option>
+              <option value="world_cup">World Cup</option>
               <option value="moneyball_expectations">Moneyball vs Expectations</option>
             </select>
             {moneyball ? <small style={{ display: "block", marginTop: ".5rem" }}>
@@ -761,7 +779,7 @@ export default function GeneratorWorkspace({
             Play format
             <br />
             <select
-              disabled={moneyball}
+              disabled={moneyball || worldCup}
               value={playFormat}
               onChange={(event) => {
                 const nextFormat = event.target.value as PlayFormat;
@@ -805,7 +823,7 @@ export default function GeneratorWorkspace({
                 <br />
                 <select
                   value={scoringMode}
-                  disabled={ratingMode === "rated" || moneyball}
+                  disabled={ratingMode === "rated" || moneyball || worldCup}
                   onChange={(event) => {
                     setScoringMode(event.target.value as ScoringMode);
                     invalidatePreview();
@@ -816,10 +834,10 @@ export default function GeneratorWorkspace({
                   <option value="unscored">Unscored — mark each round played</option>
                 </select>
                 <small style={{ display: "block", marginTop: "0.35rem", color: "#64748b" }}>
-                  Unscored sessions have no score fields or standings between rounds.
+                  {worldCup ? "Every scheduled game counts toward pool standings." : "Unscored sessions have no score fields or standings between rounds."}
                 </small>
               </label>
-              {scoringMode === "scored" && !moneyball ? (
+              {scoringMode === "scored" && !moneyball && !worldCup ? (
                 <label>
                   Standings ranked by
                   <br />
@@ -858,6 +876,8 @@ export default function GeneratorWorkspace({
           generatorKind={generatorKind}
           playFormat={playFormat}
           moneyballOnly={moneyball}
+          worldCup={worldCup ? { counts: cupCounts, settings: <WorldCupSetup count={targetCount} value={cup}
+            onChange={value => { setCupDraft(value); invalidatePreview(); }} /> } : undefined}
           sixPlayerMoneyballRounds={sixPlayerMoneyballRounds}
           onSixPlayerMoneyballRoundsChange={setSixPlayerMoneyballRounds}
           targetCount={targetCount}
@@ -865,7 +885,7 @@ export default function GeneratorWorkspace({
           linkedPlayerIds={linkedPlayerIds}
           doublesCourtCount={doublesCourtCount}
           singlesCourtCount={singlesCourtCount}
-          onTargetCountChange={setTargetCount}
+          onTargetCountChange={worldCup ? count => setTargetCount(cupCount(count)) : setTargetCount}
           onDoublesCourtCountChange={setDoublesCourtCount}
           onSinglesCourtCountChange={setSinglesCourtCount}
           onParticipantTextChange={setParticipantText}
@@ -920,7 +940,8 @@ export default function GeneratorWorkspace({
         <article style={{ ...cardStyle, minWidth: 0 }}>
           <h2 style={{ marginTop: 0 }}>2. Preview before starting</h2>
           <p style={{ color: "#475569" }}>
-            {moneyball
+            {worldCup ? "Check the opening pools and matchups. Reorder the roster above to adjust the draw. After pool play, review the qualifiers and confirm the final pools."
+              : moneyball
               ? "Review all fixed matchups and byes. Change the starting roster order above and regenerate before starting; every scheduled game must be completed to decide the winner."
               : generatorKind === "ladder"
               ? "Only Round 1 is shown. Round 2 and later are generated from saved results."
@@ -947,6 +968,7 @@ export default function GeneratorWorkspace({
             ) : null}
           </div>
 
+          {preview.worldCup && <WorldCupDraw draw={preview.worldCup} names={previewParticipants} />}
           {moneyball ? <GeneratorMoneyballExpectations rows={preview.moneyballExpectations} format={preview.moneyball} /> : null}
 
           <div style={{ display: "grid", gap: "0.85rem" }}>
@@ -987,7 +1009,7 @@ export default function GeneratorWorkspace({
                         }}
                       >
                         <span style={{ color: "#64748b" }}>
-                          {matchFormatLabel(match, preview.playFormat)} · Court {match.court || "—"}
+                          {matchFormatLabel(match, preview.playFormat)} · {match.courtLabel || `Court ${match.court || "—"}`}
                           {match.miniRound ? `.${match.miniRound}` : ""}
                         </span>
                         <strong>{sideLabel(match.sideA || match.teamA, previewParticipants)}</strong>
