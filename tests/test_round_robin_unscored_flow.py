@@ -221,7 +221,8 @@ def test_standings_pages_own_scored_progression_and_completion() -> None:
     for text in (admin, public):
         assert "Next scheduled round" in text
         assert 'action: "advance" | "complete"' in text
-        assert '/sessions/${encodeURIComponent(sessionKey)}/${action}' in text
+        route_action = "request.action" if text == admin else "action"
+        assert '/sessions/${encodeURIComponent(sessionKey)}/${' + route_action + '}' in text
         assert 'updateSession("complete")' in text
         assert "This unscored Round-Robin does not use standings." in text
         assert "Session complete" in text

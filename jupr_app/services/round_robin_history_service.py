@@ -10,6 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from jupr_app.domain.adaptive_play_engine import generator_event_standings
+from jupr_app.domain.world_cup import is_world_cup, world_cup_view, world_cup_standings
 from jupr_app.domain.moneyball_expectations import is_moneyball
 
 
@@ -38,11 +39,13 @@ def _archive_query(db: Any, club_id: str, fields: str, kind: str = "all") -> Any
         "or(state->page_state->event->>hubSupplementalDraft.is.null,"
         "state->page_state->event->>hubSupplementalDraft.eq.false)",
     ]
-    if kind == "moneyball":
+    if kind == "world_cup":
+        conditions.append("state->page_state->event->>eventFormat.eq.world_cup")
+    elif kind == "moneyball":
         conditions.append("state->page_state->event->>eventFormat.eq.moneyball_expectations")
     elif kind == "round_robin":
         conditions.append("or(state->page_state->event->>eventFormat.is.null,"
-                          "state->page_state->event->>eventFormat.neq.moneyball_expectations)")
+                          "state->page_state->event->>eventFormat.eq.standard)")
     return (db.table("live_sessions").select(fields)
             .eq("club_id", str(club_id)).eq("status", "completed")
             .eq("state->>generator_kind", "round_robin")
@@ -58,7 +61,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
         "completed_at": row.get("completed_at"),
         "play_format": row.get("play_format") or "doubles",
         "participant_count": int(row.get("participant_count") or 0),
-        "kind": "moneyball" if row.get("event_format") == "moneyball_expectations" else "round_robin",
+        "kind": "world_cup" if row.get("event_format") == "world_cup" else "moneyball" if row.get("event_format") == "moneyball_expectations" else "round_robin",
         "rating_mode": row.get("rating_mode") or "unrated",
         "scoring_mode": row.get("scoring_mode") or "scored",
     }
@@ -99,13 +102,16 @@ def get_round_robin_history(db: Any, *, club_id: str, session_key: str) -> dict[
     rounds = []
     for r in event.get("rounds") or []:
         matches = r.get("matches") or [m for c in r.get("courts") or [] for m in c.get("matches") or []]
-        rounds.append({"number": r["number"], "status": r.get("status"), "matches": [
-            {"court": m.get("court"),
+        rounds.append({"number": r["number"], "status": r.get("status"),
+                       **({"label": r["label"]} if is_world_cup(event) else {}), "matches": [
+            {"court": m.get("court"), **({"court_label": m["courtLabel"]} if is_world_cup(event) else {}),
              "side_a": [names.get(str(pid), "Player") for pid in m.get("sideA") or m.get("teamA") or []],
              "side_b": [names.get(str(pid), "Player") for pid in m.get("sideB") or m.get("teamB") or []],
              "score_a": m.get("scoreA"), "score_b": m.get("scoreB"), "status": m.get("status")}
             for m in matches]})
     # Never serialize state, organizer identity, edit hashes, or handoff material.
-    return {"session": {**summary, "standings": generator_event_standings(event),
+    cup = world_cup_view(event) if is_world_cup(event) else None
+    return {"session": {**summary, **({"world_cup": cup} if cup else {}),
+                        "standings": world_cup_standings(cup) if cup else generator_event_standings(event),
                         "standings_sort": "moneyball_expectations" if is_moneyball(event) else event.get("standingsSort", "wins"),
                         "rounds": rounds}}

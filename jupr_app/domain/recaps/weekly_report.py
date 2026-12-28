@@ -135,6 +135,8 @@ def generator_result(row, start_date, end_date, matches=None):
     rows = [r for r in rows if int(r.get("matches") or 0) > 0]
     details = [f"{len(played)} players · {len(games)} games · {'Unrated' if event.get('ratingMode') == 'unrated' else 'Rated'}"]
     kind = "Ladder" if event.get("generatorKind") == "ladder" else "Round robin"
+    if event.get("eventFormat") == "world_cup":
+        kind = "World Cup"
     if is_moneyball(event):
         kind = "Moneyball"
         outcome = settlement(event, rows)

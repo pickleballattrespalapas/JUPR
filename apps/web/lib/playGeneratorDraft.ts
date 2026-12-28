@@ -6,7 +6,8 @@ export type StoredPlayGeneratorDraft<TPreview> = {
   playFormat: "singles" | "doubles" | "doubles_singles";
   standingsSort?: "wins" | "points" | "differential";
   scoringMode?: "scored" | "unscored";
-  eventFormat?: "standard" | "moneyball_expectations";
+  eventFormat?: "standard" | "moneyball_expectations" | "world_cup";
+  worldCup?: import("./worldCup").CupSetup;
   sixPlayerMoneyballRounds?: 6 | 9;
   ratingMode?: "rated" | "unrated";
   targetCount: number;

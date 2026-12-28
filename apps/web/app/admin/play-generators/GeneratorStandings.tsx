@@ -1,5 +1,8 @@
 "use client";
 
+import WorldCupStandings from "@/components/WorldCupStandings";
+import type { CupAction, CupView } from "@/lib/worldCup";
+
 import GeneratorSessionDetails from "@/components/GeneratorSessionDetails";
 import GeneratorSharing from "@/components/GeneratorSharing";
 import { hubAutoAdvanceBoundary, type HubAutoAdvanceEvent } from "@/lib/hubAutoAdvanceBoundary";
@@ -22,6 +25,7 @@ type StandingsSort = "wins" | "points" | "differential" | "moneyball_expectation
 type ScoringMode = "scored" | "unscored";
 
 type Session = {
+  world_cup?: CupView;
   capabilities?: { can_manage: boolean; can_score: boolean; unavailable_reason: string | null };
   round_robin_hub_id?: string | null;
   exhibition_only?: boolean;
@@ -191,6 +195,9 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
       if (!payload?.session) throw new StandingsRequestError("The action was not confirmed. Retry the saved action to check its result.", 502);
       retainMutation(null);
       setSession(payload.session);
+      if (request.action === "advance" && ["review", "resolve"].includes(JSON.parse(request.body).world_cup?.action)) {
+        onSessionChanged?.(); return;
+      }
       if (request.action === "submit") { onSessionChanged?.(); return; }
       if (payload.session.status === "completed") { onSessionChanged?.(); setMessage("Session completed."); return; }
       navigate(`/admin/round-robin-generator/sessions/${encodeURIComponent(sessionKey)}/rounds/${payload.session.current_round_number || 1}`);
@@ -206,10 +213,10 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
     }
   }
 
-  async function updateSession(action: "advance" | "complete"): Promise<void> {
+  async function updateSession(action: "advance" | "complete", cupAction?: CupAction): Promise<void> {
     if (!session || blocked) return;
     try { await executeMutation({ action, body: JSON.stringify({
-      expected_version: session.version, idempotency_key: operationKey(`standings-${action}`),
+      expected_version: session.version, idempotency_key: operationKey(`standings-${action}`), ...(cupAction ? { world_cup: cupAction } : {}),
       ...(action === "complete" ? { confirmation_text: "COMPLETE SESSION" } : {})
     }) }); } catch { /* The request's recovery controls retain the error. */ }
   }
@@ -236,6 +243,7 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
   const currentRound = Number(session.current_round_number || session.event.currentRoundNumber || 1);
   const totalRounds = Number(session.total_rounds || session.event.totalRounds || 1);
   const currentStatus = session.event.rounds?.find((row) => row.number === currentRound)?.status || "";
+  const cup = session.world_cup;
   const moneyball = Boolean(session.moneyball);
   const moneyballDone = session.moneyball?.completedGames === session.moneyball?.totalGames;
   const view = session.standings_view;
@@ -246,9 +254,9 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
   const resultsLocked = Boolean(session.submission || session.official_publish?.published_at || session.official_publish?.published_match_ids?.length);
   // Play-management capabilities do not govern the separate staff submission route.
   const canManage = Boolean(accessToken) && scoringMode === "scored" && !resultsLocked && session.capabilities?.can_manage !== false;
-  const canContinue = canManage && !session.exhibition_only && !((moneyball || session.round_robin_hub_id) && session.status === "completed") && (session.status === "active" || (!session.event.playoff && session.status === "completed")) && ["saved", "skipped"].includes(currentStatus);
+  const canContinue = canManage && !cup?.stageScored && !session.exhibition_only && !((moneyball || session.round_robin_hub_id) && session.status === "completed") && (session.status === "active" || (!session.event.playoff && session.status === "completed")) && ["saved", "skipped"].includes(currentStatus);
   const untouchedHubBoundary = hubAutoAdvanceBoundary(session.event) !== null;
-  const canFinish = canManage && !session.exhibition_only && (!moneyball || moneyballDone) && !session.event.playoff && session.status === "active" && (untouchedHubBoundary || (canContinue && visibleRounds.every((row) => ["saved", "skipped"].includes(row.status))));
+  const canFinish = canManage && !cup && !session.exhibition_only && (!moneyball || moneyballDone) && !session.event.playoff && session.status === "active" && (untouchedHubBoundary || (canContinue && visibleRounds.every((row) => ["saved", "skipped"].includes(row.status))));
   const nextLabel = session.event.rounds?.find(row => row.number === currentRound + 1)?.label;
   const continueLabel = moneyball && moneyballDone ? "Finish Moneyball" : session.event.playoff
     ? currentRound >= totalRounds ? "Finish session" : `Continue to ${nextLabel || `Round ${currentRound + 1}`}`
@@ -263,7 +271,7 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
       <article style={{ ...cardStyle, background: "#f8fafc" }}>
         {!embedded ? <p style={{ margin: "0 0 0.4rem" }}><Link href="/admin/round-robin-generator">← Round-Robin Generator</Link></p> : null}
         <h1 style={{ margin: "0 0 0.35rem" }}>{session.title} standings</h1>
-        <p style={{ margin: 0, color: "#475569" }}>{playFormatLabel(session.play_format)} · {standingsSortLabel(sortMode)} · {session.status === "completed" ? "Complete" : "In progress"} · {session.submission?.status !== "approved" ? `${session.rating_mode === "rated" ? "Rated" : "Unrated"} · ` : ""}{generatorResultLabel(session.submission)}</p>
+        <p style={{ margin: 0, color: "#475569" }}>{playFormatLabel(session.play_format)} · {cup ? "World Cup" : standingsSortLabel(sortMode)} · {session.status === "completed" ? "Complete" : "In progress"} · {session.submission?.status !== "approved" ? `${session.rating_mode === "rated" ? "Rated" : "Unrated"} · ` : ""}{generatorResultLabel(session.submission)}</p>
               <GeneratorSessionDetails key={sessionKey} apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} session={session} adminToken={accessToken || undefined} locked={Boolean(session.exhibition_only) || resultsLocked || !canManage} disabled={blocked} scored={scoringMode === "scored"} onSaved={next => { setSession(next); onSessionChanged?.(); }} />
       </article>
       {session.exhibition_only ? <aside style={{ ...cardStyle, background: "#fff7ed" }}><strong>Extra game · exhibition</strong><p>This game has its own result. It does not change either home round robin’s standings and cannot be submitted for ratings.</p></aside> : null}
@@ -291,11 +299,13 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
           <p style={{ margin: 0 }}><Link href="/admin/play-generators/submissions">Review generator submissions</Link> (club administrators)</p>
         </div>
       ) : null}
-      {!moneyball && !session.exhibition_only ? <GeneratorPlayoff event={session.event} options={session.playoff_options} canManage={canManage} locked={Boolean(session.submission) || Boolean(session.official_publish?.published_at) || Boolean(session.official_publish?.published_match_ids?.length)} busy={blocked} onStart={startPlayoff} roundHref={round => `/admin/round-robin-generator/sessions/${encodeURIComponent(sessionKey)}/rounds/${round}`} /> : null}
+      {!cup && !moneyball && !session.exhibition_only ? <GeneratorPlayoff event={session.event} options={session.playoff_options} canManage={canManage} locked={Boolean(session.submission) || Boolean(session.official_publish?.published_at) || Boolean(session.official_publish?.published_match_ids?.length)} busy={blocked} onStart={startPlayoff} roundHref={round => `/admin/round-robin-generator/sessions/${encodeURIComponent(sessionKey)}/rounds/${round}`} /> : null}
       <GeneratorMoneyball value={session.moneyball} />
       {moneyball ? <GeneratorMoneyballExpectations rows={session.event.moneyballExpectations} locked format={session.event.moneyball} /> : null}
-      <PlayGeneratorStandingsTable rows={shownStandings} sortMode={sortMode} title={session.event.playoff ? "Round-robin standings" : undefined} />
-      {session.status === "completed" ? (
+      {cup ? <WorldCupStandings key={session.version} view={cup} busy={blocked} allowManual
+        onAction={canManage && session.status === "active" ? change => void updateSession("advance", change) : undefined} />
+        : <PlayGeneratorStandingsTable rows={shownStandings} sortMode={sortMode} title={session.event.playoff ? "Round-robin standings" : undefined} />}
+      {!cup && session.status === "completed" ? (
         <article style={{ ...cardStyle, background: "#ecfdf5", borderColor: "#86efac" }}>
           <h2 style={{ marginTop: 0 }}>Session complete</h2>
           <p style={{ marginBottom: 0, color: "#166534" }}>
@@ -306,7 +316,7 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
       {canContinue || canFinish ? (
         <article style={cardStyle}>
           <h2 style={{ marginTop: 0 }}>{session.status === "completed" ? "Keep playing" : untouchedHubBoundary ? "Finish session" : continueLabel}</h2>
-          <p style={{ color: "#475569" }}>{untouchedHubBoundary ? "The next round is queued. You can finish now before any of its matches are assigned." : session.event.playoff ? "Save each playoff game, then continue to the final or finish the session." : moneyball ? "Play the complete fixed rotation, then finish Moneyball to confirm the payout." : "Play as many rounds as you like. Finish the session when you’re ready to submit results."}</p>
+          <p style={{ color: "#475569" }}>{cup ? "Play each scheduled round, then review the completed standings." : untouchedHubBoundary ? "The next round is queued. You can finish now before any of its matches are assigned." : session.event.playoff ? "Save each playoff game, then continue to the final or finish the session." : moneyball ? "Play the complete fixed rotation, then finish Moneyball to confirm the payout." : "Play as many rounds as you like. Finish the session when you’re ready to submit results."}</p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
             {canContinue ? <button type="button" onClick={() => void updateSession("advance")} disabled={blocked} style={primaryButton}>{busy ? "Working…" : continueLabel}</button> : null}
             {canFinish && !moneyball ? <button type="button" onClick={() => void updateSession("complete")} disabled={blocked} style={{ ...linkButton, cursor: "pointer", background: "white" }}>Finish session</button> : null}

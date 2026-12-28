@@ -180,7 +180,12 @@ def test_new_optional_profile_map_keeps_legacy_start_intent_fingerprint():
     legacy_payload = model.model_dump()
     legacy_payload.pop("participant_player_ids")
     legacy_payload.pop("registration_hub_id")
+    legacy_payload.pop("world_cup")
     assert _model_payload(model) == legacy_payload
     assert _model_payload(GeneratorStartRequest(**body, participant_player_ids={})) == legacy_payload
     linked = GeneratorStartRequest(**{**body, "player_ids": [], "participant_player_ids": {"A": 1}})
     assert _model_payload(linked)["participant_player_ids"] == {"A": 1}
+
+    world_cup = {"pool_size": 4, "championship_size": 4, "placement_size": 4, "draw": "snake"}
+    configured = GeneratorStartRequest(**body, event_format="world_cup", world_cup=world_cup)
+    assert _model_payload(configured)["world_cup"] == world_cup
