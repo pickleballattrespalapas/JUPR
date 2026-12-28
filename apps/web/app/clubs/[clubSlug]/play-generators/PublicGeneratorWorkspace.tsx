@@ -1,7 +1,7 @@
 "use client";
 
 import { cupCount, cupCounts, cupSettings, type CupPreview } from "@/lib/worldCup";
-import { WorldCupDraw, WorldCupSetup } from "@/components/WorldCupSetup";
+import { WorldCupDraw, WorldCupSetup, openingCards } from "@/components/WorldCupSetup";
 
 import GeneratorResumeSessions from "@/components/GeneratorResumeSessions";
 import { readGeneratorBrowserValue, writeGeneratorBrowserValue, removeGeneratorBrowserValue, rememberGeneratorEditToken } from "@/lib/generatorBrowserStorage";
@@ -630,6 +630,11 @@ export default function GeneratorWorkspace({
         ]);
       }
     }
+    if (preview.worldCup) {
+      const header = rows.shift()!;
+      rows.sort((a, b) => a[2].localeCompare(b[2]) || Number(a[0]) - Number(b[0]));
+      rows.unshift(header);
+    }
     const csv = rows.map((row) => row.map(csvEscape).join(",")).join("\n");
     downloadBlob(csv, "text/csv;charset=utf-8", `${generatorSlug(generatorKind)}-schedule.csv`);
   }
@@ -645,7 +650,9 @@ export default function GeneratorWorkspace({
     const pageHeight = doc.internal.pageSize.getHeight();
     const margin = 24;
     const titleHeight = 34;
-    const blocks = preview.rounds.map((round) => {
+    const blocks = preview.worldCup ? openingCards(preview.worldCup, participants, preview.rounds)
+      .map(pool => [pool.label, ...pool.games.map(g => "R" + g.round + " C" + g.court + " " + g.a + " ___ - ___ " + g.b)])
+      : preview.rounds.map((round) => {
       const lines = [`Round ${round.number}`];
       for (const match of flattenMatches(round)) {
         const court = match.courtLabel || (match.court ? `C${match.court}` : "");
@@ -968,11 +975,11 @@ export default function GeneratorWorkspace({
             ) : null}
           </div>
 
-          {preview.worldCup && <WorldCupDraw draw={preview.worldCup} names={previewParticipants} />}
+          {preview.worldCup && <WorldCupDraw draw={preview.worldCup} names={previewParticipants} rounds={preview.rounds} />}
           {moneyball ? <GeneratorMoneyballExpectations rows={preview.moneyballExpectations} format={preview.moneyball} /> : null}
 
           <div style={{ display: "grid", gap: "0.85rem" }}>
-            {preview.rounds.map((round) => {
+            {!preview.worldCup && preview.rounds.map((round) => {
               const roundMatches = flattenMatches(round);
               const byes = (round.byeParticipantIds || [])
                 .map((id) => previewParticipants.get(id)?.name || id)

@@ -44,17 +44,50 @@ async function clickRequest(page, label, suffix, method = "POST") {
   assert(result.ok(), `${suffix}: ${result.status()} ${JSON.stringify(body)}`);
   return body;
 }
-async function scoreRound(page, number, staff) {
-  const a = page.locator('input[aria-label$="side A score"]');
-  const b = page.locator('input[aria-label$="side B score"]');
-  await a.first().waitFor();
-  for (let i = 0; i < await a.count(); i++) { await a.nth(i).fill("11"); await b.nth(i).fill(String(staff ? (number + i) % 10 : number < 4 && i < 2 ? number : number + i)); }
-  const saved = await clickRequest(page, "Save round scores", `/rounds/${number}/scores`, "PATCH");
-  const cup = saved.session.world_cup;
-  const link = !cup.stageScored ? "Standings" : cup.phase === "pool" ? "Review final pools" : "Review World Cup results";
-  await page.getByRole("link", { name: link, exact: true }).click();
-  await page.waitForURL(/\/standings$/);
-  return saved.session;
+async function scoreGame(page, pool, game, points) {
+  const panel = page.getByRole("region", {name:pool.label, exact:true});
+  const name = "Round " + game.round + " Court " + game.court;
+  const a = panel.getByLabel(name + " side A score", {exact:true});
+  const b = panel.getByLabel(name + " side B score", {exact:true});
+  await a.fill("11");
+  await b.fill(String(points));
+  const response = page.waitForResponse(r => r.url().endsWith("/pools/" + pool.key + "/scores") && r.request().method() === "PATCH");
+  await panel.locator("form").filter({has:page.getByLabel(name + " side A score", {exact:true})}).getByRole("button", {name:"Save score", exact:true}).click();
+  const result = await response;
+  assert(result.ok(), "Save failed for " + name + " · " + result.status());
+  await a.waitFor({state:"detached"});
+  return (await result.json()).pool;
+}
+
+async function delegate(page, pool, context, output) {
+  const panel = page.getByRole("region", {name: pool.label, exact:true});
+  await panel.getByText("Assign pool manager").click();
+  const player = panel.getByRole("combobox", {name:pool.label + " manager"});
+  assert.equal(await player.locator("option").count(), pool.players.length + 1);
+  await player.selectOption(pool.players[0].id);
+  await panel.getByRole("button", {name:"Create private link"}).click();
+  const input = panel.getByLabel("Private link for " + pool.label);
+  await input.waitFor();
+  const url = await input.inputValue();
+  assert(url.includes("#manage="));
+  await panel.getByText("Show private QR code").click();
+  await panel.getByRole("img", {name:pool.label + " private manager QR code"}).waitFor();
+  await panel.getByText("Manager · " + pool.players[0].name, {exact:true}).click();
+  const manager = await (await context()).newPage();
+  manager.setDefaultTimeout(25000);
+  await manager.setViewportSize({width:390,height:844});
+  await manager.goto(url);
+  await manager.getByText("Pool manager · " + pool.players[0].name, {exact:true}).waitFor();
+  assert(!manager.url().includes("#manage="));
+  await manager.reload();
+  await manager.getByRole("button", {name:"Announce matchups"}).click();
+  await manager.getByText(/Court 1\..*versus/).waitFor();
+  assert.equal(await manager.getByText("Pool B", {exact:true}).count(),0);
+  assert.equal(await manager.getByRole("button", {name:"Assign pool manager"}).count(),0);
+  assert.equal(await manager.getByRole("link", {name:"Standings",exact:true}).count(),0);
+  assert(await manager.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), "Manager fits phone");
+  await manager.getByRole("region", {name:pool.label,exact:true}).screenshot({path:path.join(output,"pool-manager.png")});
+  return manager;
 }
 
 (async () => {
@@ -108,19 +141,49 @@ async function scoreRound(page, number, staff) {
       let session = (await clickRequest(page, "Start unrated session", "/sessions")).session;
       await page.waitForURL(/\/rounds\/1(?:#.*)?$/);
       let finalStarted = false;
-      for (let number = 1; number <= (size + 2); number++) {
-        await page.waitForURL(new RegExp("/rounds/" + number + "(?:#.*)?$"));
-        await page.getByRole("button", { name: "Save round scores" }).waitFor();
-        assert.equal(await page.getByRole("button", {name:"Skip round", exact:true}).count(), 0);
-        session = await scoreRound(page, number, staff);
+      let manager;
+      for (const phase of ["pool","final"]) {
+        const number = phase === "pool" ? size-1 : size+2;
+        const pools = session.world_cup.pools;
         const board = page.getByRole("region", {name: "World Cup standings", exact: true});
-        await board.waitFor();
-        if (number === 1) assert.equal(await page.getByRole("button", {name:"Finish session", exact:true}).count(),0);
-        if (!session.world_cup.stageScored) {
-          assert.equal(await board.getByRole("button", {name: "Advance manually"}).count(), 0);
-          await clickRequest(page, "Next scheduled round", "/advance");
-          continue;
+        const cards = page.getByRole("region", {name:"World Cup pools", exact:true});
+        await cards.waitFor();
+        assert.equal(await page.getByRole("heading", {name:"Round schedule"}).count(), 0);
+        assert.equal(await page.getByRole("button", {name:"Next scheduled round"}).count(), 0);
+        assert.equal(await cards.getByRole("link", {name:"Review final pools",exact:true}).count(),0);
+        assert.equal(await cards.getByRole("button",{name:"Announce matchups"}).count(),pools.length);
+        if (phase === "pool") {
+          await cards.screenshot({path:path.join(output, count+"-"+size+"-pools.png")});
+          if (staff && size === 4) manager = await delegate(page, pools[0], context, output);
+        } else if (manager) {
+          await manager.getByRole("button", {name:"Refresh",exact:true}).click();
+          await manager.getByText(/link is no longer active/).waitFor();
+          await manager.context().close();
+          manager = null;
         }
+        for (const pool of pools) {
+          const active = manager && pool.key === "pool-1" ? manager : page;
+          for (const game of pool.games) {
+            const n = (phase === "pool" ? 0 : size-1) + game.round;
+            const i = game.court-1;
+            await scoreGame(active, pool, game, staff ? (n+i)%10 : n < 4 && i < 2 ? n : n+i);
+          }
+          if (active !== page) {
+            // Other courts can type while the organizer's board picks up reported scores.
+            const draft = cards.getByLabel("Round 1 Court 2 side A score", {exact:true});
+            await draft.fill("11");
+            await cards.getByRole("region",{name:pool.label, exact:true}).getByText("Pool complete").waitFor();
+            await cards.getByRole("region",{name:"Pool B",exact:true}).getByText("0 of 3 scored").waitFor();
+            assert.equal(await draft.inputValue(), "11");
+            await cards.screenshot({path:path.join(output,"one-pool-complete.png")});
+          }
+        }
+        const load = page.waitForResponse(r => r.url().startsWith(apiOrigin) && r.url().endsWith("/sessions/" + session.session_key) && r.request().method() === "GET");
+        await cards.getByRole("link", {name: phase === "pool" ? "Review final pools" : "Review World Cup results", exact:true}).click();
+        await board.waitFor();
+        session = (await (await load).json()).session;
+        assert(session.world_cup.stageScored);
+        assert.equal(await page.getByRole("button", {name:"Finish session", exact:true}).count(),0);
         if (!staff) await page.setViewportSize({ width: 390, height: 844 });
         while (session.world_cup.ties.length) {
           for (const tie of session.world_cup.ties) {

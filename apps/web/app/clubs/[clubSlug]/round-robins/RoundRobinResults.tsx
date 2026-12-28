@@ -1,3 +1,4 @@
+import { PoolResults } from "@/components/WorldCupPools";
 import WorldCupStandings from "@/components/WorldCupStandings";
 import { Display } from "@/components/ClubDisplay";
 import PlayGeneratorStandingsTable from "@/components/PlayGeneratorStandingsTable";
@@ -14,6 +15,14 @@ export default function RoundRobinResults({ session }: { session: RoundRobinResu
         <PlayGeneratorStandingsTable rows={session.standings} sortMode={session.standings_sort} title="Final standings" />}
     </Display>
     <Display field="result_scores">
+      {session.world_cup?.pools ? <>
+        <h2>Final pool scores</h2>
+        <PoolResults pools={session.world_cup.pools} />
+        {session.world_cup.openingSchedule && <>
+          <h2>Opening pool scores</h2>
+          <PoolResults pools={session.world_cup.openingSchedule} />
+        </>}
+      </> : <>
       <h2>Round results</h2>
       <div className={styles.rounds}>
         {session.rounds.map(round => <details className={styles.card} key={round.number}>
@@ -28,6 +37,7 @@ export default function RoundRobinResults({ session }: { session: RoundRobinResu
           </table></div> : <p>No games recorded for this round.</p>}
         </details>)}
       </div>
+      </>}
     </Display>
   </>;
 }

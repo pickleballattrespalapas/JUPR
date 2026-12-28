@@ -5,6 +5,7 @@ rounds. Recompute the tables from saved games, including after score edits.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from itertools import accumulate, groupby
 from typing import Any
 
@@ -31,11 +32,13 @@ def _rounds(pools: list[Row], stage: str, offset: int = 0) -> list[Row]:
     for index in range(max(map(len, schedules))):
         number = offset + index + 1
         matches = []
+        court = 0
         for pool, rotation in zip(pools, schedules):
             if index >= len(rotation):
-                continue  # This placement pool has finished its full rotation.
+                court += len(pool["ids"]) // 4  # Reserve its court numbers for the entire stage.
+                continue
             for a, b in rotation[index]:
-                court = len(matches) + 1
+                court += 1
                 matches.append({
                     "id": f"wc-r{number}-c{court}", "round": number, "court": court,
                     "courtLabel": f"{pool['label']} · Court {court}", "playFormat": "doubles",
@@ -111,7 +114,10 @@ def _ordered(rows: list[Row], label: str, decisions: Row, ties: list[Row], *,
 def _tables(event: Row, pools: list[Row], stage: str, ties: list[Row]) -> list[Row]:
     from jupr_app.domain.adaptive_play_engine import scored_player_totals
 
-    stats = scored_player_totals({**event, "rounds": [r for r in event["rounds"] if r["stage"] == stage]})
+    # A pool can finish before the others. Count every recorded game immediately,
+    # even when another court is still playing the same rotation.
+    stage_rounds = [{**r, "status": "saved"} for r in event["rounds"] if r["stage"] == stage]
+    stats = scored_player_totals({**event, "rounds": stage_rounds})
     tables = []
     offset = 0
     for pool in pools:
@@ -147,7 +153,78 @@ def _qualifiers(tables: list[Row], cup: Row, ties: list[Row]) -> list[Row]:
     return pools
 
 
-def world_cup_view(event: Row) -> Row:
+def current_pools(event: Row) -> dict[str, Row]:
+    """Keys are stable within a stage, including sessions created before pool delegation."""
+    cup = event["worldCup"]
+    stage = "final" if cup.get("finalPools") else "pool"
+    groups = cup.get("finalPools") or cup["openingPools"]
+    return {f"{stage}-{i}": group for i, group in enumerate(groups, 1)}
+
+
+def _games(event: Row, key: str):
+    pool = current_pools(event).get(key)
+    if not pool:
+        raise ValueError("This pool is no longer active.")
+    ids = set(pool["ids"])
+    stage = key.split("-")[0]
+    for n, row in enumerate((r for r in event["rounds"] if r["stage"] == stage), 1):
+        for match in row["matches"]:
+            if set(match["sideA"] + match["sideB"]) <= ids:
+                yield n, match
+
+
+def pool_schedule(event: Row, key: str) -> Row:
+    pool = current_pools(event)[key]
+    names = {p["id"]: p["name"] for p in event["participants"]}
+    return {
+        "key": key, "label": pool["label"],
+        "players": [{"id": pid, "name": names[pid]} for pid in pool["ids"]],
+        "games": [
+            {"id": m["id"], "round": number, "court": m["court"],
+             "sideA": [names[pid] for pid in m["sideA"]], "sideB": [names[pid] for pid in m["sideB"]],
+             "scoreA": m["scoreA"], "scoreB": m["scoreB"], "version": m.get("scoreVersion", 0)}
+            for number, m in _games(event, key)
+        ],
+    }
+
+
+def save_pool_game(event: Row, key: str, *, match_id: str, score_a: int, score_b: int, version: int) -> None:
+    """Update a private copy. Validate membership from the draw, never from client labels."""
+    if not is_world_cup(event) or event["status"] not in {"active", "completed"}:
+        raise ValueError("Choose an active World Cup.")
+    if any(type(x) is not int or not 0 <= x <= 99 for x in (score_a, score_b)) or score_a == score_b:
+        raise ValueError("Enter two different whole-number scores from 0 to 99.")
+    games = list(_games(event, key))
+    target = next(((n, match) for n, match in games if match["id"] == match_id), None)
+    if not target:
+        raise ValueError("That game does not belong to this pool.")
+    number, match = target
+    if match.get("scoreVersion", 0) != version:
+        raise StalePoolScore("This game has changed. Review the latest score before editing.")
+    if any(m["status"] != "scored" for n, m in games if n < number):
+        raise ValueError("Finish the earlier games in this pool first.")
+    match.update(scoreA=score_a, scoreB=score_b, status="scored", scoreVersion=version + 1)
+    # Keep the standard round projection for submissions and preserve all partial scores.
+    # Only the oldest unfinished rotation is current in legacy session summaries.
+    remaining = []
+    for row in event["rounds"]:
+        if all(m["status"] == "scored" for m in row["matches"]):
+            if row["status"] != "saved" or match in row["matches"]:
+                row["savedAt"] = datetime.now(timezone.utc).isoformat()
+            row["status"] = "saved"
+        else:
+            row["status"] = "active" if not remaining else "preview"
+            remaining.append(row["number"])
+    event["currentRoundNumber"] = remaining[0] if remaining else len(event["rounds"])
+    if event["status"] == "completed":
+        require_finished_finals(event)
+
+
+class StalePoolScore(ValueError):
+    pass
+
+
+def world_cup_view(event: Row, managers: Row | None = None) -> Row:
     cup = event["worldCup"]
     final = bool(cup.get("finalPools"))
     saved = all(r["status"] == "saved" for r in event["rounds"])
@@ -156,6 +233,7 @@ def world_cup_view(event: Row) -> Row:
     projected = []
     finals = []
     if final:
+        opening_event = {**event, "worldCup": {**cup, "finalPools": None}}
         finals = _tables(event, cup["finalPools"], "final", ties)
     elif saved and not ties:
         projected = _qualifiers(opening, cup, ties)
@@ -164,6 +242,11 @@ def world_cup_view(event: Row) -> Row:
         "poolSize": cup["poolSize"], "finalSizes": cup["finalSizes"], "opening": opening,
         "projected": projected, "finals": finals, "ties": ties if saved else [],
         "advancement": cup.get("advancement"),
+        **({"openingSchedule": [pool_schedule(opening_event, key) for key in current_pools(opening_event)]}
+           if final else {}),
+        "pools": [{**pool_schedule(event, key),
+                   "managerId": (managers or {}).get(key, {}).get("player") if event["status"] == "active" else None}
+                  for key in current_pools(event)],
         "champion": finals[0]["rows"][0]["name"] if final and saved and not ties and event["status"] == "completed" else None,
     }
 

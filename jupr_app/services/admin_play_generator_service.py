@@ -227,7 +227,7 @@ def _session_payload(row: dict[str, Any]) -> dict[str, Any]:
     if event and state.get("round_robin_hub_id"):
         from jupr_app.domain.hub_standings import hub_standings_view
         hub_standings = hub_standings_view(event)
-    cup = world_cup_view(event) if is_world_cup(event) else None
+    cup = world_cup_view(event, state.get("world_cup_managers")) if is_world_cup(event) else None
     return {
         "id": str(row.get("id") or ""),
         "club_id": str(row.get("club_id") or ""),

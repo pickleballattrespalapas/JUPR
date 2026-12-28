@@ -136,6 +136,15 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
     if (refreshKey !== undefined) loadRef.current();
   }, [refreshKey]);
 
+  const livePools = session?.status === "active" && session.world_cup?.pools?.some(pool => pool.managerId);
+  useEffect(() => {
+    if (!livePools || blocked) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") loadRef.current();
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [livePools, blocked]);
+
   async function loadSession(): Promise<void> {
     if (!apiBase || !accessToken || mutationRef.current) return;
     readRef.current?.abort();
@@ -254,7 +263,7 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
   const resultsLocked = Boolean(session.submission || session.official_publish?.published_at || session.official_publish?.published_match_ids?.length);
   // Play-management capabilities do not govern the separate staff submission route.
   const canManage = Boolean(accessToken) && scoringMode === "scored" && !resultsLocked && session.capabilities?.can_manage !== false;
-  const canContinue = canManage && !cup?.stageScored && !session.exhibition_only && !((moneyball || session.round_robin_hub_id) && session.status === "completed") && (session.status === "active" || (!session.event.playoff && session.status === "completed")) && ["saved", "skipped"].includes(currentStatus);
+  const canContinue = canManage && !cup && !session.exhibition_only && !((moneyball || session.round_robin_hub_id) && session.status === "completed") && (session.status === "active" || (!session.event.playoff && session.status === "completed")) && ["saved", "skipped"].includes(currentStatus);
   const untouchedHubBoundary = hubAutoAdvanceBoundary(session.event) !== null;
   const canFinish = canManage && !cup && !session.exhibition_only && (!moneyball || moneyballDone) && !session.event.playoff && session.status === "active" && (untouchedHubBoundary || (canContinue && visibleRounds.every((row) => ["saved", "skipped"].includes(row.status))));
   const nextLabel = session.event.rounds?.find(row => row.number === currentRound + 1)?.label;
@@ -287,10 +296,10 @@ export default function AdminGeneratorStandings({ apiBase, clubId, sessionKey, e
         {!embedded ? <p><Link href={`/admin/round-robin-hub?hub=${encodeURIComponent(session.round_robin_hub_id)}`}>Open court board</Link></p> : null}
       </aside> : null}
       {session.capabilities?.unavailable_reason ? <p role="status">{session.capabilities.unavailable_reason}</p> : null}
-      <GeneratorSharing apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version} adminToken={accessToken || undefined} locked={resultsLocked || !canManage} disabled={blocked} onChanged={async () => { await Promise.all([loadSession(), onSessionChanged?.()]); }} />
+      <GeneratorSharing poolEvent={!!cup} apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version} adminToken={accessToken || undefined} locked={resultsLocked || !canManage} disabled={blocked} onChanged={async () => { await Promise.all([loadSession(), onSessionChanged?.()]); }} />
       <nav aria-label="Round-Robin session navigation" style={{ ...cardStyle, display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-        <Link href={`/admin/round-robin-generator/sessions/${encodeURIComponent(sessionKey)}/rounds/${currentRound}`} style={linkButton}>Current round</Link>
-        {visibleRounds.map((row) => <Link key={row.number} href={`/admin/round-robin-generator/sessions/${encodeURIComponent(sessionKey)}/rounds/${row.number}`} style={linkButton}>{row.label || `Round ${row.number}`}{row.status === "skipped" ? " · Skipped" : ""}</Link>)}
+        <Link href={`/admin/round-robin-generator/sessions/${encodeURIComponent(sessionKey)}/rounds/${currentRound}`} style={linkButton}>{cup ? "View pools and scores" : "Current round"}</Link>
+        {!cup && visibleRounds.map((row) => <Link key={row.number} href={`/admin/round-robin-generator/sessions/${encodeURIComponent(sessionKey)}/rounds/${row.number}`} style={linkButton}>{row.label || `Round ${row.number}`}{row.status === "skipped" ? " · Skipped" : ""}</Link>)}
       </nav>
       {!session.exhibition_only && (session.status === "completed" || session.submission) ? (
         <div style={{ display: "grid", gap: "0.5rem" }}>
