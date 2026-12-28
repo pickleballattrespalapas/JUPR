@@ -1,11 +1,13 @@
 import asyncio
 from threading import Event
+from types import SimpleNamespace
 
 import anyio.to_thread
 import httpx
 import pytest
 from fastapi import FastAPI, Header, HTTPException
 
+from services.api.club_site_routes import install_club_site_routes
 from services.api.public_alias_middleware import install_public_alias_middleware
 from services.api.public_league_results_routes import install_public_league_results_routes
 from services.api.public_results_reads import PublicResultsReads
@@ -16,6 +18,111 @@ async def wait_for(predicate):
     async with asyncio.timeout(3):
         while not predicate():
             await asyncio.sleep(0.001)
+
+
+def test_club_publication_remains_fresh_when_ordinary_workers_are_busy():
+    app = FastAPI()
+    blocked, release = Event(), Event()
+    clients, reads = [], []
+    publication = {"status": "published", "fail": False}
+
+    class Database:
+        def table(self, name):
+            assert name == "clubs"
+            return self
+
+        def select(self, fields):
+            self.fields = fields
+            return self
+
+        def eq(self, field, slug):
+            assert field == "slug"
+            self.slug = slug
+            return self
+
+        def limit(self, value):
+            return self
+
+        def execute(self):
+            reads.append((self.slug, self.fields))
+            if publication["fail"]:
+                raise httpx.ReadTimeout("private connection information")
+            doc = {"name": self.slug, "visibility": "unlisted", "pages": [{"slug": "home", "title": "Home"}]}
+            return SimpleNamespace(data=[dict(id=self.slug, slug=self.slug, is_active=True,
+                public_site_status=publication["status"], site={**doc, "published": doc})])
+
+    def factory():
+        clients.append(Database())
+        return clients[-1]
+
+    install_club_site_routes(app, get_supabase_client=lambda: pytest.fail("wrong client"),
+                             get_publication_client=factory)
+
+    async def scenario():
+        def occupy():
+            blocked.set()
+            assert release.wait(5)
+
+        default = anyio.to_thread.current_default_thread_limiter()
+        original = default.total_tokens
+        default.total_tokens = 1
+        other = asyncio.create_task(anyio.to_thread.run_sync(occupy))
+        try:
+            await wait_for(blocked.is_set)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+                async with asyncio.timeout(2):
+                    for slug in ("alpha", "beta"):
+                        for endpoint in ("site/shell", "site"):
+                            r = await client.get(f"/public/clubs/{slug}/{endpoint}")
+                            assert r.status_code == 200
+                            assert r.json()["document"]["name"] == slug
+                            assert r.headers["cache-control"] == "no-store"
+                            assert "noindex" in r.headers["x-robots-tag"]
+                    assert len(clients) == 2 and len(reads) == 4
+                    publication["status"] = "draft"
+                    path = "/public/clubs/alpha/site/shell"
+                    assert (await client.get(path)).status_code == 404
+                    publication.update(status="published", fail=True)
+                    outage = await client.get(path)
+                    assert outage.status_code == 503 and outage.headers["retry-after"] == "1"
+                    assert "private connection" not in outage.text
+                    publication["fail"] = False
+                    assert (await client.get(path)).status_code == 200
+                    assert len(clients) == 3 and len(reads) == 7
+        finally:
+            release.set()
+            default.total_tokens = original
+            await other
+
+    asyncio.run(scenario())
+
+
+def test_publication_burst_bounds_worker_count_and_drops_expired_waiters():
+    from services.api.club_site_routes import _publication_reader
+    release = Event()
+    calls = []
+
+    def slow(db, slug):
+        calls.append(slug)
+        assert release.wait(5)
+        return slug
+
+    async def scenario():
+        read = _publication_reader(object, slow, capacity=2)
+        busy = [asyncio.create_task(read(slug)) for slug in ("alpha", "beta")]
+        try:
+            await wait_for(lambda: len(calls) == 2)
+            with pytest.raises(HTTPException) as error:
+                await read("expired")
+            assert error.value.status_code == 503
+            assert error.value.headers["Cache-Control"] == "no-store"
+        finally:
+            release.set()
+            assert await asyncio.gather(*busy) == ["alpha", "beta"]
+        assert await read("next") == "next"
+        assert "expired" not in calls
+
+    asyncio.run(scenario())
 
 
 def test_overlapping_visitors_share_work_but_next_read_gets_fresh_scores():

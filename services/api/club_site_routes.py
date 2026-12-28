@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from collections import deque
 from urllib.parse import quote
 
+import anyio
+import httpx
 from fastapi import HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 
@@ -75,7 +78,46 @@ def published_shell(db, slug):
     return {"club_id": club["id"], "slug": club["slug"], "document": document, "published_at": site.get("published_at")}
 
 
-def install_club_site_routes(app, *, get_supabase_client):
+def _publication_reader(factory, read, *, capacity):
+    """Keep publication checks independent of ordinary sync route congestion."""
+    workers = anyio.CapacityLimiter(capacity)
+    idle = deque(maxlen=capacity)
+
+    def load(slug):
+        # Only the dedicated, sessionless clients for this projection are reused.
+        # A client is leased exclusively. Every visitor gets a new database read,
+        # including visitors arriving during an unpublish or visibility change.
+        try:
+            db = idle.pop()
+        except IndexError:
+            db = factory()
+        try:
+            result = read(db, slug)
+        except HTTPException:
+            idle.append(db)  # A missing publication is a successful DB lookup.
+            raise
+        idle.append(db)
+        return result
+
+    async def fetch(slug):
+        try:
+            # Bound the wait for a worker. AnyIO shields work already running
+            # in a thread, where the publication client's HTTP timeout applies.
+            with anyio.fail_after(1.5):
+                return await anyio.to_thread.run_sync(load, slug, limiter=workers)
+        except (TimeoutError, httpx.TransportError) as exc:
+            raise HTTPException(503, "Club settings are temporarily unavailable.",
+                                headers={"Cache-Control": "no-store", "Retry-After": "1"}) from exc
+
+    return fetch
+
+
+def install_club_site_routes(app, *, get_supabase_client, get_publication_client=None):
+    # The compact settings check must also stay available during large homepage reads.
+    factory = get_publication_client or get_supabase_client
+    read_shell = _publication_reader(factory, published_shell, capacity=4)
+    read_site = _publication_reader(factory, published_site, capacity=2)
+
     @app.get("/public/club-signup-options")
     def signup_options():
         from jupr_app.config import get_email_mode, get_jupr_env, EMAIL_MODE_LIVE
@@ -97,16 +139,16 @@ def install_club_site_routes(app, *, get_supabase_client):
         return {"clubs": result.data or [], "total": result.count or 0, "offset": offset, "limit": limit}
 
     @app.get("/public/clubs/{slug}/site")
-    def public_site(slug: str, response: Response):
+    async def public_site(slug: str, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        site = published_site(get_supabase_client(), slug)
+        site = await read_site(slug)
         if site["document"]["visibility"] == "unlisted": response.headers["X-Robots-Tag"] = "noindex, nofollow"
         return site
 
     @app.get("/public/clubs/{slug}/site/shell")
-    def public_site_shell(slug: str, response: Response):
+    async def public_site_shell(slug: str, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        site = published_shell(get_supabase_client(), slug)
+        site = await read_shell(slug)
         if site["document"]["visibility"] == "unlisted": response.headers["X-Robots-Tag"] = "noindex, nofollow"
         return site
 
