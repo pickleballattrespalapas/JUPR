@@ -625,7 +625,9 @@ export async function getClubTournamentRegistration(
   if (params?.tournamentId) query.set("tournament_id", params.tournamentId);
   if (params?.registrationSlug) query.set("registration_slug", params.registrationSlug);
   const suffix = query.toString() ? `?${query.toString()}` : "";
-  return fetchJson<TournamentRegistrationResponse>(`/clubs/${clubSlug}/tournament-registration${suffix}`);
+  return fetchJson<TournamentRegistrationResponse>(`/clubs/${clubSlug}/tournament-registration${suffix}`, {
+    next: { revalidate: 60 }, signal: AbortSignal.timeout(10_000)
+  });
 }
 
 export async function resolveClubTournamentRegistrationProfile(

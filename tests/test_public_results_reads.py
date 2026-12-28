@@ -322,3 +322,85 @@ def test_public_pressure_leaves_staff_and_tournament_reads_available(monkeypatch
             assert len(loads) == 5
 
     asyncio.run(scenario())
+
+
+def test_profile_surge_keeps_health_and_tournament_signup_available(monkeypatch):
+    from services.api import main
+    from services.api import public_tournament_registration_routes as registration
+
+    release = Event()
+    started = []
+    registration_loads = []
+
+    def compute(_db, *, player_id, **kwargs):
+        started.append(player_id)
+        assert release.wait(8)
+        return {"player": {"id": player_id}}
+
+    def signup(_db, *, registration_slug, **kwargs):
+        registration_loads.append(registration_slug)
+        return {"registration_open": True, "slug": registration_slug}
+
+    def club(slug):
+        return {"id": slug, "slug": slug, "name": "Test"}
+
+    monkeypatch.setattr(main, "get_club", club)
+    monkeypatch.setattr(main, "get_supabase_client", lambda: object())
+    monkeypatch.setattr(main, "get_public_player_profile", compute)
+    monkeypatch.setattr(registration, "build_public_tournament_registration_page", signup)
+    app = FastAPI()
+    app.get("/health")(main.health)
+    app.get("/clubs/{club_slug}/players/{player_id}")(main.get_club_player_profile)
+    registration.install_public_tournament_registration_routes(
+        app, get_club=club, get_supabase_client=lambda: object(), public_club_payload=lambda c, slug: c,
+    )
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+            profiles = [asyncio.create_task(client.get(f"/clubs/a/players/{i}")) for i in range(60)]
+            try:
+                await wait_for(lambda: len(started) >= 4 and sum(t.done() for t in profiles) >= 44)
+                assert len(started) == 4
+                async with asyncio.timeout(1):
+                    assert (await client.get("/health")).status_code == 200
+                    result = await client.get("/clubs/a/tournament-registration?registration_slug=nye")
+                    assert result.json()["registration_open"] and registration_loads == ["nye"]
+                assert len(started) == 4
+            finally:
+                release.set()
+                responses = await asyncio.gather(*profiles)
+            assert sum(r.status_code == 200 for r in responses) == len(started) == 16
+            for i, response in enumerate(responses):
+                if response.status_code == 200:
+                    assert response.json()["player"]["id"] == str(i)
+                else:
+                    assert response.status_code == 503 and response.headers["Retry-After"] == "5"
+            assert (await client.get("/clubs/a/players/59")).status_code == 200
+
+    asyncio.run(scenario())
+
+
+def test_expired_profile_queue_never_starts_abandoned_calculations():
+    async def scenario():
+        reads = PublicResultsReads(max_active=1, queue_size=1)
+        release, started = Event(), Event()
+        work = []
+
+        def blocking():
+            started.set()
+            assert release.wait(6)
+            return 42
+
+        first = asyncio.create_task(reads.run("first", blocking))
+        try:
+            await wait_for(started.is_set)
+            with pytest.raises(HTTPException) as busy:
+                await reads.run("expired", lambda: work.append("expired"))
+            assert busy.value.status_code == 503
+            assert not first.done()
+        finally:
+            release.set()
+            assert await first == 42
+        assert not work and not reads._pending
+
+    asyncio.run(scenario())

@@ -163,6 +163,9 @@ export async function resolveClubShare(input: {
     if (slug) selectors.set("registration_slug", slug);
     if (id) selectors.set("tournament_id", id);
     const data = await scopedRead(`${prefix}/tournament-registration?${selectors}`);
+    // Preview reads have a shorter deadline than the form. A timeout
+    // tells us nothing about the event's status.
+    if (!data && section === "tournament-registration") return { ...base, noindex: true };
     const event = record(data?.tournament), settings = record(data?.settings);
     if (!event.id || !event.name || (id && event.id !== id) || (slug && settings.registration_slug !== slug)) return missing("Tournament");
     const sponsors = await scopedRead(`${prefix}/tournaments/${encodeURIComponent(String(event.id))}/sponsors`);

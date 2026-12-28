@@ -17,10 +17,14 @@ from fastapi import HTTPException
 
 
 class PublicResultsReads:
-    def __init__(self, *, max_active: int, max_waiters: int = 64, dedicated_workers: bool = False):
+    def __init__(
+        self, *, max_active: int, max_waiters: int = 64,
+        dedicated_workers: bool = False, queue_size: int = 0,
+    ):
         self.max_active = max_active
         self.max_waiters = max_waiters
-        self._limiter = anyio.CapacityLimiter(max_active) if dedicated_workers else None
+        self._queue_size = queue_size
+        self._limiter = anyio.CapacityLimiter(max_active) if dedicated_workers or queue_size else None
         self._pending: dict[Any, asyncio.Task] = {}
         self._waiters = 0
 
@@ -39,6 +43,15 @@ class PublicResultsReads:
         if not task.cancelled():
             task.exception()
 
+    async def _load(self, loader: Callable[[], Any]) -> Any:
+        if not self._queue_size:
+            return await anyio.to_thread.run_sync(loader, limiter=self._limiter)
+        # Absorb short bursts without starting unbounded work. Only time out
+        # acquisition, never a calculation already running in a worker.
+        with anyio.move_on_after(2):
+            return await anyio.to_thread.run_sync(loader, limiter=self._limiter)
+        raise self._busy()
+
     async def run(self, key: Any, loader: Callable[[], Any]) -> Any:
         task = self._pending.get(key)
         if task is not None and task.done():
@@ -47,11 +60,11 @@ class PublicResultsReads:
         if self._waiters >= self.max_waiters:
             raise self._busy()
         if task is None:
-            if len(self._pending) >= self.max_active:
+            if len(self._pending) >= self.max_active + self._queue_size:
                 raise self._busy()
             # Admission happens before entering the thread pool. Waiting
             # for the same read is asynchronous and consumes no worker thread.
-            task = asyncio.create_task(anyio.to_thread.run_sync(loader, limiter=self._limiter))
+            task = asyncio.create_task(self._load(loader))
             self._pending[key] = task
             task.add_done_callback(lambda finished: self._finished(key, finished))
         self._waiters += 1
@@ -66,12 +79,16 @@ class PublicResultsReads:
 
 def coordinate_public_read(app, *, operation: str, lane: str = "statistics"):
     """Decorate a synchronous public GET, preserving FastAPI's typed signature."""
-    if lane not in {"statistics", "tournaments"}:
+    if lane not in {"statistics", "tournaments", "profiles", "registration"}:
         raise ValueError("Unknown public results lane")
     if not hasattr(app.state, "public_results_reads"):
         app.state.public_results_reads = {
             "statistics": PublicResultsReads(max_active=4),
             "tournaments": PublicResultsReads(max_active=2),
+            # A burst of distinct profiles used to occupy all 40 sync workers,
+            # including the ones needed for health checks and registration.
+            "profiles": PublicResultsReads(max_active=4, queue_size=12),
+            "registration": PublicResultsReads(max_active=3, dedicated_workers=True),
         }
     reads = app.state.public_results_reads[lane]
 
