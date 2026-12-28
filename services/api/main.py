@@ -318,9 +318,16 @@ def _get_supabase_credentials() -> tuple[str, str]:
     return url, key
 
 
-def get_supabase_client() -> Client:
+def get_supabase_client(*, publication_read: bool = False) -> Client:
     url, key = _get_supabase_credentials()
-    return create_client(url, key)
+    if publication_read:
+        from supabase import ClientOptions
+        client = create_client(url, key, options=ClientOptions(
+            auto_refresh_token=False, persist_session=False, postgrest_client_timeout=3,
+        ))
+    else:
+        client = create_client(url, key)
+    return client
 
 
 def _supabase_host_for_diagnostics() -> str:
@@ -1652,7 +1659,8 @@ from services.api.staff_access import install_staff_access
 install_admin_staff_routes(app, get_supabase_client=get_supabase_client)
 
 from services.api.club_site_routes import install_club_site_routes
-install_club_site_routes(app, get_supabase_client=get_supabase_client)
+install_club_site_routes(app, get_supabase_client=get_supabase_client,
+                         get_publication_client=lambda: get_supabase_client(publication_read=True))
 
 from services.api.club_leaderboard_settings_routes import install_club_leaderboard_settings_routes
 install_club_leaderboard_settings_routes(app, get_supabase_client=get_supabase_client)
