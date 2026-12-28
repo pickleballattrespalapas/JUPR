@@ -44,6 +44,16 @@ const responses = {
     const { share, calls } = await resolve('/tournaments', '', responses);
     assert.equal(share.title, 'Tournaments at Tres Palapas'); assert.deepEqual(calls, []); assert.match(share.description, /tournaments at Tres Palapas/);
   });
+  await check('a slow preview does not label an open signup unavailable', async () => {
+    const { share } = await resolve('/tournament-registration', 'tournament=bajaclassic26');
+    assert.equal(share.title, 'Tournament Registration at Tres Palapas');
+    assert.equal(share.noindex, true);
+    assert.doesNotMatch(share.description, /open|unavailable/i);
+    const wrong = await resolve('/tournament-registration', 'tournament=wrong', {
+      [`${prefix}/tournament-registration?registration_slug=wrong`]: tournament,
+    });
+    assert.equal(wrong.share.title, 'Tournament unavailable | Tres Palapas');
+  });
   await check('selected tournament carries real dates, location and sponsor', async () => {
     const { share } = await resolve('/tournaments', 'tournament=bajaclassic26', responses);
     assert.equal(share.title, 'Baja Classic 2026 | Tres Palapas'); assert.match(share.description, /Nov 18–22, 2026/);
