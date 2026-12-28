@@ -321,9 +321,15 @@ def _get_supabase_credentials() -> tuple[str, str]:
     return url, key
 
 
-def get_supabase_client() -> Client:
+def get_supabase_client(*, publication_read: bool = False) -> Client:
     url, key = _get_supabase_credentials()
-    client = create_client(url, key)
+    if publication_read:
+        from supabase import ClientOptions
+        client = create_client(url, key, options=ClientOptions(
+            auto_refresh_token=False, persist_session=False, postgrest_client_timeout=3,
+        ))
+    else:
+        client = create_client(url, key)
     # Compatibility adapters supplied by local tools/tests retain their identity
     # and capability surface. Production uses the real synchronous SDK client.
     return instrument_supabase_client(client) if isinstance(client, Client) else client
@@ -1673,7 +1679,8 @@ from services.api.interclub_competition_routes import install_interclub_competit
 install_interclub_competition_routes(app, get_supabase_client=get_supabase_client)
 
 from services.api.club_site_routes import install_club_site_routes
-install_club_site_routes(app, get_supabase_client=get_supabase_client)
+install_club_site_routes(app, get_supabase_client=get_supabase_client,
+                         get_publication_client=lambda: get_supabase_client(publication_read=True))
 
 from services.api.interclub_public_routes import install_interclub_public_routes
 install_interclub_public_routes(app, get_supabase_client=get_supabase_client)
