@@ -1333,6 +1333,7 @@ def get_club_player_share_metadata(club_slug: str, player_id: str, response: Res
 
 
 @app.get("/clubs/{club_slug}/players/{player_id}")
+@coordinate_public_read(app, operation="player-profile", lane="profiles")
 def get_club_player_profile(
     club_slug: str,
     player_id: str,
