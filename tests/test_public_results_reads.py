@@ -20,7 +20,7 @@ async def wait_for(predicate):
             await asyncio.sleep(0.001)
 
 
-def test_club_publication_remains_fresh_when_ordinary_workers_are_busy():
+def test_club_publication_remains_fresh_when_ordinary_workers_are_busy(monkeypatch):
     app = FastAPI()
     blocked, release = Event(), Event()
     clients, reads = [], []
@@ -47,7 +47,8 @@ def test_club_publication_remains_fresh_when_ordinary_workers_are_busy():
             reads.append((self.slug, self.fields))
             if publication["fail"]:
                 raise httpx.ReadTimeout("private connection information")
-            doc = {"name": self.slug, "visibility": "unlisted", "pages": [{"slug": "home", "title": "Home"}]}
+            doc = {"name": self.slug, "description": "Original Player", "visibility": "unlisted",
+                   "pages": [{"slug": "home", "title": "Home"}]}
             return SimpleNamespace(data=[dict(id=self.slug, slug=self.slug, is_active=True,
                 public_site_status=publication["status"], site={**doc, "published": doc})])
 
@@ -57,6 +58,10 @@ def test_club_publication_remains_fresh_when_ordinary_workers_are_busy():
 
     install_club_site_routes(app, get_supabase_client=lambda: pytest.fail("wrong client"),
                              get_publication_client=factory)
+    monkeypatch.setenv("JUPR_ENABLE_PUBLIC_PLAYER_ALIASES", "true")
+    monkeypatch.setattr("services.api.public_alias_middleware.load_player_aliases",
+                        lambda db, club_id: {"Original Player": f"Alias for {club_id}"})
+    install_public_alias_middleware(app, get_club=lambda slug: {"id": slug}, get_supabase_client=object)
 
     async def scenario():
         def occupy():
@@ -76,6 +81,8 @@ def test_club_publication_remains_fresh_when_ordinary_workers_are_busy():
                             r = await client.get(f"/public/clubs/{slug}/{endpoint}")
                             assert r.status_code == 200
                             assert r.json()["document"]["name"] == slug
+                            assert r.json()["document"]["description"] == f"Alias for {slug}"
+                            assert "Original Player" not in r.text
                             assert r.headers["cache-control"] == "no-store"
                             assert "noindex" in r.headers["x-robots-tag"]
                     assert len(clients) == 2 and len(reads) == 4

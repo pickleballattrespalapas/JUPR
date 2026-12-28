@@ -27,7 +27,9 @@ def public_club_slug(path: str) -> str | None:
 
 def install_public_alias_middleware(app, *, get_club, get_supabase_client):
     aliases_cache = PublicReadCache(ttl=15, capacity=128)
-    aliases_reads = PublicResultsReads(max_active=2)
+    # Even a cache hit must not queue a club settings response behind slow
+    # statistics requests. Preserve the existing two-read limit and privacy gate.
+    aliases_reads = PublicResultsReads(max_active=2, dedicated_workers=True)
 
     def load_aliases(kind: str, identity: str):
         db = get_supabase_client()
