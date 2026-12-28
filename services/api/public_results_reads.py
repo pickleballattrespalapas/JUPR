@@ -12,14 +12,15 @@ from functools import wraps
 from inspect import signature
 from typing import Any, Callable
 
+import anyio
 from fastapi import HTTPException
-from starlette.concurrency import run_in_threadpool
 
 
 class PublicResultsReads:
-    def __init__(self, *, max_active: int, max_waiters: int = 64):
+    def __init__(self, *, max_active: int, max_waiters: int = 64, dedicated_workers: bool = False):
         self.max_active = max_active
         self.max_waiters = max_waiters
+        self._limiter = anyio.CapacityLimiter(max_active) if dedicated_workers else None
         self._pending: dict[Any, asyncio.Task] = {}
         self._waiters = 0
 
@@ -48,9 +49,9 @@ class PublicResultsReads:
         if task is None:
             if len(self._pending) >= self.max_active:
                 raise self._busy()
-            # Admission happens before entering the shared thread pool. Waiting
+            # Admission happens before entering the thread pool. Waiting
             # for the same read is asynchronous and consumes no worker thread.
-            task = asyncio.create_task(run_in_threadpool(loader))
+            task = asyncio.create_task(anyio.to_thread.run_sync(loader, limiter=self._limiter))
             self._pending[key] = task
             task.add_done_callback(lambda finished: self._finished(key, finished))
         self._waiters += 1

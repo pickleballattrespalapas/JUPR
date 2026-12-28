@@ -21,8 +21,11 @@ const site = { slug: 'alpha', club_id: 'alpha', document: {
 } };
 global.fetch = async (url, options) => {
   requests.push({ url, options });
-  if (failure === 'timeout') throw new DOMException('Private timeout details', 'TimeoutError');
-  if (failure) return { ok: false, status: failure, text: async () => 'Private upstream error' };
+  const outcome = Array.isArray(failure) ? failure.shift() : failure;
+  if (outcome === 'timeout') throw new DOMException('Private timeout details', 'TimeoutError');
+  if (outcome === 'reset') throw new TypeError('fetch failed');
+  if (outcome) return new Response('Private upstream error', { status: outcome,
+    headers: outcome === 503 ? { 'Retry-After': '10' } : {} });
   return { ok: true, status: 200, json: async () => url.includes('/tournaments/admin/status') ? { enabled: true } : structuredClone(site) };
 };
 const mocks = {
@@ -71,12 +74,40 @@ function load(file) {
   assert.equal(requests.length, 1, 'Rendering the shell never fetches optional logo bytes');
   assert.ok(requests[0].url.endsWith('/site/shell'));
   assert.equal(requests[0].options.cache, 'no-store');
+  const { getPublicSite, publicSiteFetch } = load('lib/clubSiteServer.ts');
+  for (const transient of ['timeout', 'reset', 502, 504]) {
+    requests.length = 0;
+    failure = [transient, null];
+    assert.match(renderToStaticMarkup(await PublishedClubShell(props)), /Current court lineup/);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].url, requests[1].url);
+    assert.ok(requests.every(r => r.options.cache === 'no-store'));
+    assert.notEqual(requests[0].options.signal, requests[1].options.signal);
+  }
+  failure = [502, 404];
+  await assert.rejects(PublishedClubShell(props), /NOT_FOUND/, 'Unpublished during recovery');
+  failure = ['timeout', null];
+  assert.equal((await getPublicSite('alpha')).slug, 'alpha');
+  for (const status of [401, 403, 429, 503]) {
+    requests.length = 0;
+    failure = status;
+    assert.doesNotMatch(renderToStaticMarkup(await PublishedClubShell(props)), /Current court lineup/);
+    assert.equal(requests.length, 1, 'No retry for denials, rate limits or long Retry-After');
+  }
+  requests.length = 0;
+  failure = 502;
+  await assert.rejects(publicSiteFetch('/public/clubs/alpha/trophies'));
+  assert.equal(requests.length, 1, 'Optional content does not amplify failures');
+  requests.length = 0;
   failure = 'timeout';
   markup = renderToStaticMarkup(await PublishedClubShell(props));
+  assert.equal(requests.length, 2, 'At most one recovery request');
   assert.match(markup, /Club page temporarily unavailable.*Try again/s);
   assert.doesNotMatch(markup, /Current court lineup|Private timeout/, 'Unknown publication never falls back to stale club contents');
+  requests.length = 0;
   failure = 404;
   await assert.rejects(PublishedClubShell(props), /NOT_FOUND/);
+  assert.equal(requests.length, 1);
   failure = null;
   assert.match(renderToStaticMarkup(await PublishedClubShell(props)), /Current court lineup/);
 
