@@ -17,7 +17,18 @@ export type CupTable = {
     place: number; pool: string; tied?: boolean; decided?: boolean; wildCard?: boolean;
   }>;
 };
+export type PoolGame = {
+  id: string; round: number; court: number; sideA: string[]; sideB: string[];
+  scoreA: number | null; scoreB: number | null; version: number;
+};
+export type PoolCard = {
+  key: string; label: string; players: { id: string; name: string }[];
+  managerId?: string | null;
+  games: PoolGame[];
+};
 export type CupView = {
+  pools: PoolCard[];
+  openingSchedule?: PoolCard[];
   phase: "pool" | "final";
   stageScored: boolean;
   advancement?: "manual" | "automatic" | null;

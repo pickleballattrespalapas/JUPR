@@ -142,12 +142,13 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
     void loadSession();
   }, [apiBase, clubId, sessionKey, shared]);
 
+  const livePools = session?.status === "active" && session.world_cup?.pools?.some(pool => pool.managerId);
   useEffect(() => {
-    if (!shared || editToken) return;
+    if ((!shared || editToken) && (!livePools || busy)) return;
     const timer = setInterval(() => { void loadSession(); }, 15000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shared, editToken, apiBase, clubId, sessionKey]);
+  }, [shared, editToken, apiBase, clubId, sessionKey, livePools, busy]);
 
   async function updateSession(action: "advance" | "complete", cupAction?: CupAction): Promise<void> {
     if (!apiBase || !editToken || !session) return;
@@ -247,7 +248,7 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
   const visibleRounds = (session.event.rounds || []).filter((row) => row.number <= currentRound);
   const resultsLocked = Boolean(session.submission) || Boolean(session.results_locked);
   const canManage = Boolean(editToken) && scoringMode === "scored" && !resultsLocked;
-  const canContinue = canManage && !cup?.stageScored && !((moneyball || session.round_robin_hub_id) && session.status === "completed") && (session.status === "active" || (!session.event.playoff && session.status === "completed")) && ["saved", "skipped"].includes(currentStatus);
+  const canContinue = canManage && !cup && !((moneyball || session.round_robin_hub_id) && session.status === "completed") && (session.status === "active" || (!session.event.playoff && session.status === "completed")) && ["saved", "skipped"].includes(currentStatus);
   const untouchedHubBoundary = hubAutoAdvanceBoundary(session.event) !== null;
   const canFinish = canManage && !cup && (!moneyball || moneyballDone) && !session.event.playoff && session.status === "active" && (untouchedHubBoundary || (canContinue && visibleRounds.every((row) => ["saved", "skipped"].includes(row.status))));
   const nextLabel = session.event.rounds?.find(row => row.number === currentRound + 1)?.label;
@@ -268,10 +269,10 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
               <GeneratorSessionDetails key={sessionKey} apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} session={session} ownerToken={shared ? undefined : editToken} locked={resultsLocked} disabled={busy} scored={scoringMode === "scored"} onSaved={setSession} />
       </article>
       <PublicControls navigation resetKey={String(currentRound)} context={`${sessionStatusLabel(session.status)} · ${standingsSortLabel(sortMode)}`}>
-{shared || editToken ? <GeneratorSharing apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version} ownerToken={shared ? undefined : editToken} shared={shared} locked={resultsLocked} disabled={busy} onChanged={loadSession} /> : null}
+{shared || editToken ? <GeneratorSharing poolEvent={!!cup} apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version} ownerToken={shared ? undefined : editToken} shared={shared} locked={resultsLocked} disabled={busy} onChanged={loadSession} /> : null}
       <nav aria-label="Round-Robin session navigation" style={{ ...cardStyle, display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-        <Link href={`/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${currentRound}`} style={linkButton}>Current round</Link>
-        {visibleRounds.map((row) => <Link key={row.number} href={`/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${row.number}`} style={linkButton}>{row.label || `Round ${row.number}`}{row.status === "skipped" ? " · Skipped" : ""}</Link>)}
+        <Link href={`/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${currentRound}`} style={linkButton}>{cup ? "View pools and scores" : "Current round"}</Link>
+        {!cup && visibleRounds.map((row) => <Link key={row.number} href={`/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${row.number}`} style={linkButton}>{row.label || `Round ${row.number}`}{row.status === "skipped" ? " · Skipped" : ""}</Link>)}
       </nav>
       {!cup && !moneyball ? <GeneratorPlayoff event={session.event} options={session.playoff_options} canManage={Boolean(editToken)} locked={resultsLocked} busy={busy} onStart={startPlayoff} roundHref={round => `/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${round}`} /> : null}
       </PublicControls>

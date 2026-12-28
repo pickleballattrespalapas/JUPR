@@ -219,7 +219,7 @@ def public_play_generator_session_payload(row: dict[str, Any]) -> dict[str, Any]
     state = _state(row)
     event = _event_from_state(state)
     official = state.get("official_publish") or {}
-    cup = world_cup_view(event) if is_world_cup(event) else None
+    cup = world_cup_view(event, state.get("world_cup_managers")) if is_world_cup(event) else None
     return {
         "session_key": str(row.get("session_key") or ""),
         "round_robin_hub_id": state.get("round_robin_hub_id"),
@@ -1210,7 +1210,14 @@ def build_public_play_generator_export(
     output = io.StringIO()
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(["round", "court", "side_a", "score_a", "score_b", "side_b", "byes", "status"])
-    for round_row in event.get("rounds") or []:
+    if is_world_cup(event):
+        cup = session["world_cup"]
+        for pool in (cup.get("openingSchedule") or []) + cup["pools"]:
+            for game in pool["games"]:
+                writer.writerow([game["round"], f"{pool['label']} · Court {game['court']}",
+                                 " / ".join(game["sideA"]), game["scoreA"], game["scoreB"], " / ".join(game["sideB"]),
+                                 "", "saved" if game["scoreA"] is not None else "scheduled"])
+    for round_row in ([] if is_world_cup(event) else event.get("rounds") or []):
         matches = list(round_row.get("matches") or []) or [
             match
             for court in round_row.get("courts") or []
@@ -1223,7 +1230,7 @@ def build_public_play_generator_export(
             writer.writerow(
                 [
                     round_row.get("number"),
-                    match.get("courtLabel") if is_world_cup(event) else match.get("court") or "",
+                    match.get("court") or "",
                     side_a,
                     match.get("scoreA") if match.get("scoreA") is not None else "",
                     match.get("scoreB") if match.get("scoreB") is not None else "",

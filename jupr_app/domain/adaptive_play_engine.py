@@ -1680,6 +1680,8 @@ def save_generator_round(
             raise ValueError("Scores must be between 0 and 99.")
         if a == b:
             raise ValueError("Matches cannot end in a tie.")
+        if is_world_cup(event) and (match.get("scoreA"), match.get("scoreB")) != (a, b):
+            match["scoreVersion"] = match.get("scoreVersion", 0) + 1
         match["scoreA"] = a
         match["scoreB"] = b
         match["status"] = "scored"

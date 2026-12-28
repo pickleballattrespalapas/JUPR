@@ -1,5 +1,8 @@
 "use client";
 
+import { WorldCupPools } from "@/components/WorldCupPools";
+import type { CupView } from "@/lib/worldCup";
+
 import { readGeneratorEditToken, rememberGeneratorEditToken, forgetGeneratorEditToken } from "@/lib/generatorBrowserStorage";
 
 import GeneratorMoneyballExpectations, { type MoneyballExpectation, type MoneyballExpectationFormat } from "@/components/GeneratorMoneyballExpectations";
@@ -105,6 +108,7 @@ type GeneratorEvent = {
 };
 
 type GeneratorSession = {
+  world_cup?: CupView;
   round_robin_hub_id?: string | null;
   results_locked?: boolean;
   submission?: GeneratorSubmissionStatus | null;
@@ -1044,6 +1048,24 @@ export default function GeneratorRoundRunner({
         <Link href={`/clubs/${clubId}/${generatorSlug(generatorKind)}`}>Back to generator</Link>
       </article>
     );
+  }
+
+  if (worldCup && session.world_cup?.pools && !pendingScoreSave) {
+    return <div style={{ display: "grid", gap: "1rem", minWidth: 0 }}>
+      <article style={{ ...cardStyle, minWidth: 0 }}>
+        <Link href={`/clubs/${clubId}/round-robin-generator`}>← Round-Robin Generator</Link>
+        <h1 style={{ margin: ".5rem 0", overflowWrap: "anywhere" }}>{session.title}</h1>
+        <p style={{ margin: 0, color: "#475569" }}>World Cup · Rotating doubles · {session.rating_mode === "rated" ? "Rated" : "Unrated"}</p>
+        <GeneratorSessionDetails key={sessionKey} apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} session={session} ownerToken={shared ? undefined : editToken} locked={resultsLocked} disabled={busy || Boolean(pendingScoreSave) || editingScores || (canEditRound && anyDraftScore)} scored={scoredSession} onSaved={applySession} />
+      </article>
+      {message && <p role="status">{message}</p>}
+      <WorldCupPools key={sessionKey + session.world_cup.phase} view={session.world_cup}
+        apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version}
+        editToken={editToken || undefined} shared={shared}
+        active={session.status === "active"} canScore={canScore && !pendingScoreSave} disabled={busy}
+        reload={loadSession} standingsHref={sessionStandingsPath(clubId, sessionKey)} />
+      {generatorKind === "round_robin" && (shared || editToken) ? <details style={cardStyle}><summary style={{ cursor: "pointer", fontWeight: 700 }}>Whole-event sharing</summary><GeneratorSharing poolEvent apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version} ownerToken={shared ? undefined : editToken} shared={shared} locked={resultsLocked} disabled={busy || Boolean(pendingScoreSave) || editingScores || (canEditRound && anyDraftScore)} onChanged={async () => { await loadSession(); }} /></details> : null}
+    </div>;
   }
 
   const previousRound = roundNumber > 1 ? roundNumber - 1 : null;

@@ -11,6 +11,7 @@ type Props = {
   adminToken?: string;
   ownerToken?: string;
   shared?: boolean;
+  poolEvent?: boolean;
   locked?: boolean;
   disabled?: boolean;
   onChanged?: () => Promise<void>;
@@ -18,7 +19,7 @@ type Props = {
 
 const buttonStyle = { padding: "0.5rem 0.8rem", border: "1px solid #cbd5e1", borderRadius: "999px", background: "white", color: "#0f172a", fontWeight: 800, cursor: "pointer" };
 
-export default function GeneratorSharing({ apiBase, clubId, sessionKey, version, adminToken, ownerToken, shared = false, locked = false, disabled = false, onChanged }: Props) {
+export default function GeneratorSharing({ apiBase, clubId, sessionKey, version, adminToken, ownerToken, shared = false, poolEvent = false, locked = false, disabled = false, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [link, setLink] = useState("");
@@ -87,12 +88,12 @@ export default function GeneratorSharing({ apiBase, clubId, sessionKey, version,
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
         <button type="button" disabled={busy || disabled} onClick={() => void share("view")} style={buttonStyle}>Share standings</button>
         {canManage ? <>
-          <button type="button" disabled={busy || disabled || locked} onClick={() => void share("handoff")} style={buttonStyle}>Hand off RR</button>
+          <button type="button" disabled={busy || disabled || locked} onClick={() => void share("handoff")} style={buttonStyle}>{poolEvent ? "Hand off entire event" : "Hand off RR"}</button>
           <button type="button" disabled={busy || disabled} onClick={() => void share("revoke")} style={buttonStyle}>Revoke handoff link</button>
         </> : null}
       </div>
       <p style={{ margin: "0.6rem 0 0", color: "#475569", fontSize: "0.88rem" }}>
-        {canManage ? "Standings are view-only. Keep the handoff link private: it lets someone run this RR. You can revoke it here." : "Share the full standings with players. Results refresh automatically."}
+        {canManage && poolEvent ? "Use Assign pool manager on the pool screen for one pool. An entire-event handoff lets someone run every pool and advance players." : canManage ? "Standings are view-only. Keep the handoff link private: it lets someone run this RR. You can revoke it here." : "Share the full standings with players. Results refresh automatically."}
       </p>
       {message ? <p role="status" style={{ marginBottom: 0 }}>{message}</p> : null}
       {standingsUrl ? (

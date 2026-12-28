@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from typing import Any
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from jupr_app.services.world_cup_pool_service import get_managed_pool, manage_pool_link, score_world_cup_game
 from jupr_app.services.generator_sharing_service import (
     get_shared_generator, manage_generator_sharing, mutate_shared_generator, sharing_row,
 )
@@ -18,6 +19,28 @@ class GeneratorSharingRequest(BaseModel):
     action: str = Field(pattern=r"^(view|handoff|revoke)$")
     expected_version: str | int
     edit_token: str | None = Field(default=None, max_length=128)
+
+
+class PoolLinkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: str = Field(pattern=r"^(pool_assign|pool_revoke)$")
+    pool_key: str = Field(pattern=r"^(pool|final)-[1-9][0-9]?$")
+    player_id: str | None = Field(default=None, max_length=10)
+    expected_version: str | int
+    edit_token: str | None = Field(default=None, max_length=128)
+
+
+class PoolGameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    match_id: str = Field(min_length=1, max_length=80)
+    version: int = Field(strict=True, ge=0, le=2147483646)
+    score_a: int = Field(strict=True, ge=0, le=99)
+    score_b: int = Field(strict=True, ge=0, le=99)
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+
+class SharedPoolGameRequest(PoolGameRequest):
+    edit_token: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class SharedMutation(PublicGeneratorMutationRequest):
@@ -58,13 +81,45 @@ def install_shared_play_generator_routes(app, *, get_club, get_supabase_client,
         raise exc
 
     @app.post("/clubs/{club_slug}/play-generators/sessions/{session_key}/sharing")
-    def manage_public_sharing(club_slug: str, session_key: str, payload: GeneratorSharingRequest):
+    def manage_public_sharing(club_slug: str, session_key: str, payload: GeneratorSharingRequest | PoolLinkRequest):
         require_public_writes()
         require_service_role()
         club_id, supabase = context(club_slug)
         try:
+            if isinstance(payload, PoolLinkRequest):
+                return manage_pool_link(supabase, club_id=club_id, session_key=session_key, **payload.model_dump())
             return manage_generator_sharing(supabase, club_id=club_id, session_key=session_key,
                 action=payload.action, expected_version=payload.expected_version, owner_token=payload.edit_token)
+        except Exception as exc:
+            handle(exc)
+
+    @app.get("/clubs/{club_slug}/shared-play-generators/sessions/{session_key}/pools/{pool_key}")
+    def view_pool(club_slug: str, session_key: str, pool_key: str, request: Request, response: Response):
+        require_service_role()
+        club_id, supabase = context(club_slug)
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            return get_managed_pool(supabase, club_id=club_id, session_key=session_key, pool_key=pool_key,
+                                    token=request.headers.get("authorization", "").removeprefix("Bearer "))
+        except Exception as exc:
+            handle(exc)
+
+    @app.patch("/clubs/{club_slug}/shared-play-generators/sessions/{session_key}/pools/{pool_key}/scores")
+    def save_pool_score(club_slug: str, session_key: str, pool_key: str, payload: SharedPoolGameRequest, request: Request):
+        require_public_writes()
+        require_service_role()
+        club_id, supabase = context(club_slug)
+        try:
+            row = sharing_row(supabase, club_id=club_id, session_key=session_key)
+            if row["state"]["mode"] == "admin_play_generator":
+                require_admin_writes()
+            return score_world_cup_game(
+                supabase, club_id=club_id, session_key=session_key, pool_key=pool_key, token=payload.edit_token,
+                game=payload.model_dump(exclude={"edit_token", "idempotency_key"}),
+                idempotency_key=payload.idempotency_key, requester_hash=requester_hash(request),
+            )
+        except HTTPException:
+            raise
         except Exception as exc:
             handle(exc)
 

@@ -48,11 +48,30 @@ export function WorldCupSetup({ count, value, onChange, finalsOnly = false }: Pr
   </section>;
 }
 
-export function WorldCupDraw({ draw, names }: { draw: CupPreview; names: Map<string, { name: string }> }) {
-  return <div style={{ ...grid, marginBlock: "1rem" }}>
-    {draw.openingPools.map(pool => <article key={pool.label} style={{ background: "#f0fdfa", border: "1px solid #99d6ce", borderRadius: 10, padding: ".8rem", overflowWrap: "anywhere" }}>
+type PreviewGame = { court?: number; sideA?: string[]; sideB?: string[] };
+type PreviewRound = { number: number; matches?: PreviewGame[] };
+type DrawNames = Map<string, { name: string }>;
+
+export function openingCards(draw: CupPreview, names: DrawNames, rounds: PreviewRound[]) {
+  const side = (ids: string[] = []) => ids.map(id => names.get(id)?.name || id).join(" + ");
+  return draw.openingPools.map(pool => ({
+    ...pool,
+    games: rounds.flatMap(round => (round.matches ?? []).filter(game => pool.ids.includes(game.sideA?.[0] ?? ""))
+      .map(game => ({ round: round.number, court: game.court, a: side(game.sideA), b: side(game.sideB) })))
+  }));
+}
+
+export function WorldCupDraw({ draw, names, rounds }: { draw: CupPreview; names: DrawNames; rounds: PreviewRound[] }) {
+  return <div style={{ ...grid, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 310px), 1fr))", marginBlock: "1rem" }}>
+    {openingCards(draw, names, rounds).map(pool => <article key={pool.label} style={{ background: "#f0fdfa", border: "1px solid #99d6ce", borderRadius: 10, padding: ".8rem", overflowWrap: "anywhere" }}>
       <strong style={{ color: "#115e59" }}>{pool.label}</strong>
-      <ol style={{ margin: ".5rem 0 0", paddingLeft: "1.3rem" }}>{pool.ids.map(id => <li key={id}>{names.get(id)?.name}</li>)}</ol>
+      <p style={{ margin: ".45rem 0" }}>{pool.ids.map(id => names.get(id)?.name || id).join(" · ")}</p>
+      <details open={pool.ids.length === 4}>
+        <summary style={{ cursor: "pointer", fontWeight: 700 }}>{pool.games.length} games</summary>
+        {pool.games.map(g => <div key={g.round + "-" + g.court} style={{ borderTop: "1px solid #99d6ce", padding: ".4rem 0", fontSize: ".9rem" }}>
+          <small>Round {g.round} · Court {g.court}</small><br />{g.a} vs. {g.b}
+        </div>)}
+      </details>
     </article>)}
   </div>;
 }
