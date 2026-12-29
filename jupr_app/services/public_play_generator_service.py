@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from jupr_app.services.generator_starting_rating_review import require_generator_starting_ratings
 
+from jupr_app.domain.world_cup import is_world_cup, world_cup_standings, world_cup_view
 from jupr_app.domain.moneyball_expectations import public_event, is_moneyball, settlement
 from jupr_app.services.generator_moneyball_service import prepare_moneyball
 
@@ -218,6 +219,7 @@ def public_play_generator_session_payload(row: dict[str, Any]) -> dict[str, Any]
     state = _state(row)
     event = _event_from_state(state)
     official = state.get("official_publish") or {}
+    cup = world_cup_view(event, state.get("world_cup_managers")) if is_world_cup(event) else None
     return {
         "session_key": str(row.get("session_key") or ""),
         "round_robin_hub_id": state.get("round_robin_hub_id"),
@@ -239,9 +241,10 @@ def public_play_generator_session_payload(row: dict[str, Any]) -> dict[str, Any]
         "schedule_rows": schedule_export_rows(event) if event else [],
         "scoring_mode": str(event.get("scoringMode") or "scored") if event else "scored",
         "standings_sort": str(event.get("standingsSort") or "wins") if event else "wins",
-        "standings": generator_event_standings(event) if event else [],
+        **({"world_cup": cup} if cup else {}),
+        "standings": world_cup_standings(cup) if cup else generator_event_standings(event) if event else [],
         "moneyball": settlement(event, generator_event_standings(event)) if is_moneyball(event) else None,
-        "playoff_options": generator_playoff_options(event) if event else None,
+        "playoff_options": generator_playoff_options(event) if event and not cup else None,
         "unrated": str(event.get("ratingMode") or "unrated") == "unrated",
         "rating_mode": str(event.get("ratingMode") or "unrated"),
         "results_locked": bool(state.get("generator_submission") or official.get("published_at") or official.get("published_match_ids")),
@@ -312,11 +315,14 @@ def preview_public_play_generator(
     scoring_mode: str = "scored",
     rating_mode: str = "unrated",
     event_format: str = "standard",
+    world_cup: dict[str, Any] | None = None,
     _include_private: bool = False,
 ) -> dict[str, Any]:
     kind = _normalize_kind(generator_kind)
     fmt = _normalize_format(play_format)
     names = _normalize_names(participant_names)
+    if event_format == "world_cup" and len(names) != len(participant_names):
+        raise PublicPlayGeneratorError("World Cup needs a different player for each roster spot.")
     ids = _player_ids_for_names(
         supabase,
         club_id=str(club_id),
@@ -338,6 +344,7 @@ def preview_public_play_generator(
             scoring_mode=scoring_mode,
             rating_mode=rating_mode,
             event_format=event_format,
+            world_cup=world_cup,
         )
         preview = prepare_moneyball(supabase, club_id=club_id, event=preview)
     except ValueError as exc:
@@ -383,6 +390,7 @@ def create_public_play_generator_session(
     scoring_mode: str = "scored",
     rating_mode: str = "unrated",
     event_format: str = "standard",
+    world_cup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     creation_fingerprint = None
     if event_format == "moneyball_expectations":
@@ -420,6 +428,7 @@ def create_public_play_generator_session(
         scoring_mode=scoring_mode,
         rating_mode=rating_mode,
         event_format=event_format,
+        world_cup=world_cup,
         _include_private=True,
     )
     preview = preview_result["preview"]
@@ -439,6 +448,7 @@ def create_public_play_generator_session(
         "scoring_mode": str(preview.get("scoringMode") or "scored"),
         "rating_mode": str(preview.get("ratingMode") or "unrated"),
         "event_format": event_format,
+        **({"world_cup": preview["worldCup"]} if is_world_cup(preview) else {}),
         "live_mode": "quick",
     }
     operation, existed = begin_public_live_operation(
@@ -1044,9 +1054,10 @@ def advance_public_play_generator_session(
     expected_version: int,
     idempotency_key: str,
     requester_hash: str,
+    world_cup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     def mutate(event: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-        next_event = advance_generator_event(event)
+        next_event = advance_generator_event(event, world_cup=world_cup)
         if str(next_event.get("status") or "") == "completed":
             now = _now_iso()
             return next_event, {"status": "completed", "completed_at": now}
@@ -1061,7 +1072,7 @@ def advance_public_play_generator_session(
         idempotency_key=idempotency_key,
         requester_hash=requester_hash,
         action="advance",
-        request_payload={},
+        request_payload={"world_cup": world_cup} if world_cup else {},
         mutate=mutate,
     )
 
@@ -1199,7 +1210,14 @@ def build_public_play_generator_export(
     output = io.StringIO()
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(["round", "court", "side_a", "score_a", "score_b", "side_b", "byes", "status"])
-    for round_row in event.get("rounds") or []:
+    if is_world_cup(event):
+        cup = session["world_cup"]
+        for pool in (cup.get("openingSchedule") or []) + cup["pools"]:
+            for game in pool["games"]:
+                writer.writerow([game["round"], f"{pool['label']} · Court {game['court']}",
+                                 " / ".join(game["sideA"]), game["scoreA"], game["scoreB"], " / ".join(game["sideB"]),
+                                 " / ".join(game.get("byes", [])), "saved" if game["scoreA"] is not None else "scheduled"])
+    for round_row in ([] if is_world_cup(event) else event.get("rounds") or []):
         matches = list(round_row.get("matches") or []) or [
             match
             for court in round_row.get("courts") or []

@@ -48,11 +48,12 @@ export function rememberScoreSave(context: string, request: PendingScoreSave | n
   } catch { /* Browsers may disable storage; the mounted runner still retains its request. */ }
 }
 
-export function submittedScoreRows(matches: ScoreMatch[], scores: Record<string, string>, requireAll: boolean, requiredWinnerIds: string[] = []) {
+export function submittedScoreRows(matches: ScoreMatch[], scores: Record<string, string>, requireAll: boolean | "world_cup", requiredWinnerIds: string[] = []) {
   const requiredWinners = new Set(requiredWinnerIds);
   return matches.map(match => {
     const left = (scores[`${match.id}:a`] ?? "").trim();
     const right = (scores[`${match.id}:b`] ?? "").trim();
+    if (requireAll === "world_cup" && (!left || !right)) throw new GeneratorScoreValidationError("Enter both scores for every World Cup game.");
     if (Boolean(left) !== Boolean(right)) throw new GeneratorScoreValidationError("Enter both scores for each played game, or leave both blank for a game that was not played.");
     if (!left && requireAll) throw new GeneratorScoreValidationError("Moneyball requires scores for every game in the rotation before submitting.");
     if (!left && requiredWinners.has(match.id)) throw new GeneratorScoreValidationError("Enter a winning score for every semifinal before continuing to the final.");

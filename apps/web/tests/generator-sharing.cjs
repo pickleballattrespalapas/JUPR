@@ -96,6 +96,7 @@ async function sharedStandingsPollsWithoutOperationAccess() {
     '@/components/GeneratorMoneyball': load('components/GeneratorMoneyball.tsx'),
     '@/components/GeneratorMoneyballExpectations': load('components/GeneratorMoneyballExpectations.tsx'),
     '@/components/GeneratorPlayoff': { __esModule: true, default: () => null },
+    '@/components/WorldCupStandings': { __esModule: true, default: () => null },
     '@/components/PlayGeneratorStandingsTable': { __esModule: true, default: ({ rows }) => React.createElement('p', {}, rows[0].wins), standingsSortLabel: () => 'Wins' }
   }).default;
   let tree;

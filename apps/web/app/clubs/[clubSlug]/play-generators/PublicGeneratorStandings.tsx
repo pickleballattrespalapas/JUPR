@@ -1,5 +1,8 @@
 "use client";
 
+import WorldCupStandings from "@/components/WorldCupStandings";
+import type { CupAction, CupView } from "@/lib/worldCup";
+
 import { readGeneratorEditToken, rememberGeneratorEditToken, forgetGeneratorEditToken } from "@/lib/generatorBrowserStorage";
 
 import PublicControls from "@/components/PublicControls";
@@ -24,6 +27,7 @@ type StandingsSort = "wins" | "points" | "differential" | "moneyball_expectation
 type ScoringMode = "scored" | "unscored";
 
 type Session = {
+  world_cup?: CupView;
   round_robin_hub_id?: string | null;
   session_key: string;
   title: string;
@@ -138,14 +142,15 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
     void loadSession();
   }, [apiBase, clubId, sessionKey, shared]);
 
+  const livePools = session?.status === "active" && session.world_cup?.pools?.some(pool => pool.managerId);
   useEffect(() => {
-    if (!shared || editToken) return;
+    if ((!shared || editToken) && (!livePools || busy)) return;
     const timer = setInterval(() => { void loadSession(); }, 15000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shared, editToken, apiBase, clubId, sessionKey]);
+  }, [shared, editToken, apiBase, clubId, sessionKey, livePools, busy]);
 
-  async function updateSession(action: "advance" | "complete"): Promise<void> {
+  async function updateSession(action: "advance" | "complete", cupAction?: CupAction): Promise<void> {
     if (!apiBase || !editToken || !session) return;
     setBusy(true);
     setMessage("");
@@ -155,7 +160,7 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ edit_token: editToken, expected_version: shared ? String(session.version) : Number(session.version), idempotency_key: operationKey(`standings-${action}`) })
+          body: JSON.stringify({ edit_token: editToken, expected_version: shared ? String(session.version) : Number(session.version), idempotency_key: operationKey(`standings-${action}`), ...(cupAction ? { world_cup: cupAction } : {}) })
         }
       );
       const payload = await response.json().catch(() => null);
@@ -169,6 +174,7 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
       const next = payload?.session as Session | undefined;
       if (!next) throw new UserFacingError("We couldn’t confirm the next round. Refresh the page and try again.");
       setSession(next);
+      if (cupAction?.action === "review" || cupAction?.action === "resolve") return;
       if (next.status === "completed") {
         setMessage("Session completed.");
         return;
@@ -235,15 +241,16 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
   const currentRound = Number(session.current_round_number || session.event.currentRoundNumber || 1);
   const totalRounds = Number(session.total_rounds || session.event.totalRounds || 1);
   const currentStatus = session.event.rounds?.find((row) => row.number === currentRound)?.status || "";
+  const cup = session.world_cup;
   const moneyball = Boolean(session.moneyball);
   const moneyballDone = session.moneyball?.completedGames === session.moneyball?.totalGames;
   const sortMode = session.standings_sort || session.event.standingsSort || "wins";
   const visibleRounds = (session.event.rounds || []).filter((row) => row.number <= currentRound);
   const resultsLocked = Boolean(session.submission) || Boolean(session.results_locked);
   const canManage = Boolean(editToken) && scoringMode === "scored" && !resultsLocked;
-  const canContinue = canManage && !((moneyball || session.round_robin_hub_id) && session.status === "completed") && (session.status === "active" || (!session.event.playoff && session.status === "completed")) && ["saved", "skipped"].includes(currentStatus);
+  const canContinue = canManage && !cup && !((moneyball || session.round_robin_hub_id) && session.status === "completed") && (session.status === "active" || (!session.event.playoff && session.status === "completed")) && ["saved", "skipped"].includes(currentStatus);
   const untouchedHubBoundary = hubAutoAdvanceBoundary(session.event) !== null;
-  const canFinish = canManage && (!moneyball || moneyballDone) && !session.event.playoff && session.status === "active" && (untouchedHubBoundary || (canContinue && visibleRounds.every((row) => ["saved", "skipped"].includes(row.status))));
+  const canFinish = canManage && !cup && (!moneyball || moneyballDone) && !session.event.playoff && session.status === "active" && (untouchedHubBoundary || (canContinue && visibleRounds.every((row) => ["saved", "skipped"].includes(row.status))));
   const nextLabel = session.event.rounds?.find(row => row.number === currentRound + 1)?.label;
   const continueLabel = moneyball && moneyballDone ? "Finish Moneyball" : session.event.playoff
     ? currentRound >= totalRounds ? "Finish session" : `Continue to ${nextLabel || `Round ${currentRound + 1}`}`
@@ -258,16 +265,16 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
       <article style={{ ...cardStyle, background: "#f8fafc" }}>
         <p style={{ margin: "0 0 0.4rem" }}><Link href={`/clubs/${clubId}/round-robin-generator`}>← Round-Robin Generator</Link></p>
         <h1 style={{ margin: "0 0 0.35rem" }}>{session.title} standings</h1>
-        <p style={{ margin: 0, color: "#475569" }}>{playFormatLabel(session.play_format)} · {standingsSortLabel(sortMode)} · {sessionStatusLabel(session.status)} · {session.submission?.status !== "approved" ? `${session.rating_mode === "rated" ? "Rated" : "Unrated"} · ` : ""}{generatorResultLabel(session.submission)}</p>
+        <p style={{ margin: 0, color: "#475569" }}>{playFormatLabel(session.play_format)} · {cup ? "World Cup" : standingsSortLabel(sortMode)} · {sessionStatusLabel(session.status)} · {session.submission?.status !== "approved" ? `${session.rating_mode === "rated" ? "Rated" : "Unrated"} · ` : ""}{generatorResultLabel(session.submission)}</p>
               <GeneratorSessionDetails key={sessionKey} apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} session={session} ownerToken={shared ? undefined : editToken} locked={resultsLocked} disabled={busy} scored={scoringMode === "scored"} onSaved={setSession} />
       </article>
       <PublicControls navigation resetKey={String(currentRound)} context={`${sessionStatusLabel(session.status)} · ${standingsSortLabel(sortMode)}`}>
-{shared || editToken ? <GeneratorSharing apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version} ownerToken={shared ? undefined : editToken} shared={shared} locked={resultsLocked} disabled={busy} onChanged={loadSession} /> : null}
+{shared || editToken ? <GeneratorSharing poolEvent={!!cup} apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version} ownerToken={shared ? undefined : editToken} shared={shared} locked={resultsLocked} disabled={busy} onChanged={loadSession} /> : null}
       <nav aria-label="Round-Robin session navigation" style={{ ...cardStyle, display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-        <Link href={`/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${currentRound}`} style={linkButton}>Current round</Link>
-        {visibleRounds.map((row) => <Link key={row.number} href={`/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${row.number}`} style={linkButton}>{row.label || `Round ${row.number}`}{row.status === "skipped" ? " · Skipped" : ""}</Link>)}
+        <Link href={`/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${currentRound}`} style={linkButton}>{cup ? "View pools and scores" : "Current round"}</Link>
+        {!cup && visibleRounds.map((row) => <Link key={row.number} href={`/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${row.number}`} style={linkButton}>{row.label || `Round ${row.number}`}{row.status === "skipped" ? " · Skipped" : ""}</Link>)}
       </nav>
-      {!moneyball ? <GeneratorPlayoff event={session.event} options={session.playoff_options} canManage={Boolean(editToken)} locked={resultsLocked} busy={busy} onStart={startPlayoff} roundHref={round => `/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${round}`} /> : null}
+      {!cup && !moneyball ? <GeneratorPlayoff event={session.event} options={session.playoff_options} canManage={Boolean(editToken)} locked={resultsLocked} busy={busy} onStart={startPlayoff} roundHref={round => `/clubs/${clubId}/round-robin-generator/${sessionSegment}/${encodeURIComponent(sessionKey)}/rounds/${round}`} /> : null}
       </PublicControls>
 
       {session.status === "completed" || session.submission ? (
@@ -277,10 +284,12 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
         </div>
       ) : null}
       {session.round_robin_hub_id ? <p role="status">Standings include completed rounds only. Scores from a partly finished round remain pending.</p> : null}
-      <PlayGeneratorStandingsTable rows={session.standings || []} sortMode={sortMode} title={session.event.playoff ? "Round-robin standings" : undefined} />
+      {cup ? <WorldCupStandings key={session.version} view={cup} busy={busy}
+        onAction={canManage && session.status === "active" ? change => void updateSession("advance", change) : undefined} />
+        : <PlayGeneratorStandingsTable rows={session.standings || []} sortMode={sortMode} title={session.event.playoff ? "Round-robin standings" : undefined} />}
       <GeneratorMoneyball value={session.moneyball} />
       {moneyball ? <GeneratorMoneyballExpectations rows={session.event.moneyballExpectations} locked format={session.event.moneyball} /> : null}
-      {session.status === "completed" ? (
+      {!cup && session.status === "completed" ? (
         <article style={{ ...cardStyle, background: "#ecfdf5", borderColor: "#86efac" }}>
           <h2 style={{ marginTop: 0 }}>Final standings</h2>
           <p style={{ marginBottom: 0, color: "#166534" }}>
@@ -291,7 +300,7 @@ export default function PublicGeneratorStandings({ apiBase, clubId, sessionKey, 
       {canContinue || canFinish ? (
         <article style={cardStyle}>
           <h2 style={{ marginTop: 0 }}>{session.status === "completed" ? "Keep playing" : untouchedHubBoundary ? "Finish session" : continueLabel}</h2>
-          <p style={{ color: "#475569" }}>{untouchedHubBoundary ? "The next round is queued. You can finish now before any of its matches are assigned." : session.event.playoff ? "Save each playoff game, then continue to the final or finish the session." : moneyball ? "Play the complete fixed rotation, then finish Moneyball to confirm the payout." : "Play as many rounds as you like. Finish the session when you’re ready to submit results."}</p>
+          <p style={{ color: "#475569" }}>{cup ? "Play each scheduled round, then review the completed standings." : untouchedHubBoundary ? "The next round is queued. You can finish now before any of its matches are assigned." : session.event.playoff ? "Save each playoff game, then continue to the final or finish the session." : moneyball ? "Play the complete fixed rotation, then finish Moneyball to confirm the payout." : "Play as many rounds as you like. Finish the session when you’re ready to submit results."}</p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
             {canContinue ? <button type="button" onClick={() => void updateSession("advance")} disabled={busy} style={primaryButton}>{busy ? "Working…" : continueLabel}</button> : null}
             {canFinish && !moneyball ? <button type="button" onClick={() => void updateSession("complete")} disabled={busy} style={{ ...linkButton, cursor: "pointer", background: "white" }}>Finish session</button> : null}

@@ -18,7 +18,9 @@ def generator_playoff_options(event: dict[str, Any]) -> dict[str, Any]:
     current = auto_boundary or int(event.get("currentRoundNumber") or 1)
     current_row = next((r for r in event.get("rounds", []) if r.get("number") == current), {})
     reason = None
-    if event.get("eventFormat") == "moneyball_expectations":
+    if event.get("eventFormat") == "world_cup":
+        reason = "World Cup uses its own final pools."
+    elif event.get("eventFormat") == "moneyball_expectations":
         reason = "Moneyball ends after the full fixed rotation. The highest Moneyball score wins the pool."
     elif event.get("generatorKind") != "round_robin" or event.get("playFormat") == "singles":
         reason = "Playoffs are available for doubles round robins."

@@ -20,7 +20,7 @@ def install_public_round_robin_history_routes(app, *, get_supabase_client):
 
     @app.get("/clubs/{club_slug}/round-robins")
     def history(club_slug: str, response: Response,
-                kind: Literal["all", "round_robin", "moneyball"] = "all",
+                kind: Literal["all", "round_robin", "moneyball", "world_cup"] = "all",
                 from_date: date | None = None, to_date: date | None = None,
                 offset: int = Query(default=0, ge=0, le=100000),
                 limit: int = Query(default=24, ge=1, le=50)):

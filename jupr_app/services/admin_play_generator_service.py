@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from jupr_app.services.production_feature_policy import production_feature_enabled
+from jupr_app.domain.world_cup import is_world_cup, world_cup_standings, world_cup_view
 from jupr_app.domain.moneyball_expectations import public_event, is_moneyball, settlement
 from jupr_app.services.generator_moneyball_service import prepare_moneyball
 from jupr_app.services.generator_starting_rating_review import (
@@ -227,6 +228,7 @@ def _session_payload(row: dict[str, Any]) -> dict[str, Any]:
     if event and state.get("round_robin_hub_id"):
         from jupr_app.domain.hub_standings import hub_standings_view
         hub_standings = hub_standings_view(event)
+    cup = world_cup_view(event, state.get("world_cup_managers")) if is_world_cup(event) else None
     return {
         "id": str(row.get("id") or ""),
         "club_id": str(row.get("club_id") or ""),
@@ -253,10 +255,11 @@ def _session_payload(row: dict[str, Any]) -> dict[str, Any]:
         "schedule_rows": schedule_export_rows(event) if event else [],
         "scoring_mode": str(event.get("scoringMode") or "scored") if event else "scored",
         "standings_sort": str(event.get("standingsSort") or "wins") if event else "wins",
-        "standings": generator_event_standings(event) if event else [],
+        **({"world_cup": cup} if cup else {}),
+        "standings": world_cup_standings(cup) if cup else generator_event_standings(event) if event else [],
         **hub_standings,
         "moneyball": settlement(event, generator_event_standings(event)) if is_moneyball(event) else None,
-        "playoff_options": generator_playoff_options(event) if event else None,
+        "playoff_options": generator_playoff_options(event) if event and not cup else None,
         "official_publish": _as_dict(state.get("official_publish")),
         "rating_mode": str(event.get("ratingMode") or "rated"),
         "exhibition_only": bool(event.get("hubSupplemental")),
@@ -414,6 +417,7 @@ def preview_play_generator(
     scoring_mode: str = "scored",
     rating_mode: str = "unrated",
     event_format: str = "standard",
+    world_cup: dict[str, Any] | None = None,
     participant_player_ids: dict[str, int] | None = None,
     _include_private: bool = False,
 ) -> dict[str, Any]:
@@ -438,6 +442,7 @@ def preview_play_generator(
         scoring_mode=scoring_mode,
         rating_mode=rating_mode,
         event_format=event_format,
+        world_cup=world_cup,
     )
     event = prepare_moneyball(supabase, club_id=club_id, event=event)
     return {
@@ -496,6 +501,7 @@ def create_play_generator_session(
     scoring_mode: str = "scored",
     rating_mode: str = "unrated",
     event_format: str = "standard",
+    world_cup: dict[str, Any] | None = None,
     participant_player_ids: dict[str, int] | None = None,
     registration_hub_id: str | None = None,
 ) -> dict[str, Any]:
@@ -535,6 +541,7 @@ def create_play_generator_session(
             scoring_mode=scoring_mode,
             rating_mode=rating_mode,
             event_format=event_format,
+            world_cup=world_cup,
             _include_private=True,
         )["preview"]
     supplied = _clean_text(preview_fingerprint, limit=128)
@@ -952,9 +959,12 @@ def advance_play_generator_session(
     actor_email: str,
     actor_role: str,
     source: str,
+    world_cup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     before = _live_row(supabase, club_id=str(club_id), session_key=str(session_key))
-    event = advance_generator_event(_event_from_state(_state(before)))
+    event = advance_generator_event(
+        _event_from_state(_state(before)), world_cup=world_cup, allow_manual_finals=True,
+    )
     row_status = str(event.get("status") or "active")
     updated = _persist_event(
         supabase,
@@ -1205,6 +1215,8 @@ def _format_publish_idempotency_key(value: str, match_format: str) -> str:
 
 def _require_hub_ready_for_publication(row: dict[str, Any]) -> None:
     state = _state(row)
+    if is_world_cup(_event_from_state(state)) and row.get("status") != "completed":
+        raise ValueError("Finish the World Cup before publishing results.")
     if _event_from_state(state).get("hubSupplemental"):
         raise ValueError("Extra games are exhibitions and cannot be submitted or published to player records.")
     if not state.get("round_robin_hub_id"):

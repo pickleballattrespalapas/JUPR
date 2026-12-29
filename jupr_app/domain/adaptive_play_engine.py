@@ -23,6 +23,9 @@ from jupr_app.domain.moneyball_expectations import (
     is_moneyball, validate_score, standings as moneyball_standings, all_games_saved, substitute_moneyball,
 )
 from jupr_app.domain.perfect_round_robin import perfect_doubles_schedule
+from jupr_app.domain.world_cup import (
+    advance_world_cup, is_world_cup, require_finished_finals, setup_world_cup, world_cup_standings, world_cup_view,
+)
 from jupr_app.domain.moneyball_rotation import moneyball_doubles_schedule
 from jupr_app.domain.perfect_rotation_completion import find_perfect_completion, game_key, is_perfect_rotation
 
@@ -1249,6 +1252,7 @@ def create_generator_preview(
     scoring_mode: str = "scored",
     rating_mode: str = "unrated",
     event_format: str = "standard",
+    world_cup: dict[str, Any] | None = None,
     _hub_registration: bool = False,
 ) -> dict[str, Any]:
     kind = str(generator_kind or "").strip().lower().replace("-", "_")
@@ -1330,8 +1334,14 @@ def create_generator_preview(
         raise ValueError("Choose rated or unrated before starting the session.")
     if rating_mode == "rated" and scoring == "unscored":
         raise ValueError("Rated sessions require scores.")
-    if event_format not in {"standard", "moneyball_expectations"}:
-        raise ValueError("Choose Standard or Moneyball vs Expectations.")
+    if event_format not in {"standard", "moneyball_expectations", "world_cup"}:
+        raise ValueError("Choose Standard, World Cup or Moneyball vs Expectations.")
+    if world_cup is not None and event_format != "world_cup":
+        raise ValueError("Pool settings require World Cup.")
+    if event_format == "world_cup":
+        linked = [pid for pid in ids if pid is not None]
+        if len(unique_names) != len(participant_names) or len(linked) != len(set(linked)):
+            raise ValueError("Choose a different player for each World Cup roster spot.")
     if event_format == "moneyball_expectations":
         if kind != "round_robin" or fmt != "doubles" or scoring != "scored" :
             raise ValueError("Moneyball vs Expectations requires a scored doubles round robin.")
@@ -1368,7 +1378,9 @@ def create_generator_preview(
     if _hub_registration:
         event["hubRegistrationDriven"] = True
         event["totalRounds"] = 1
-    if kind == "round_robin":
+    if is_world_cup(event):
+        setup_world_cup(event, world_cup or {})
+    elif kind == "round_robin":
         perfect = perfect_doubles_schedule(active_participant_ids(event, 1)) if fmt == "doubles" else None
         available = perfect is not None and (not resolved_court_count or resolved_court_count >= len(participants) // 4)
         event["fixedScheduleRoundCount"] = min(event["totalRounds"], len(perfect)) if available else event["totalRounds"]
@@ -1409,6 +1421,7 @@ def create_generator_preview(
                 "scoring_mode": event["scoringMode"],
                 "rating_mode": event["ratingMode"],
                 "event_format": event["eventFormat"],
+                **({"world_cup": event["worldCup"]} if is_world_cup(event) else {}),
                 "schedule": event["rounds"],
             },
             sort_keys=True,
@@ -1536,6 +1549,11 @@ def save_generator_round(
     if normalize_scoring_mode(next_event.get("scoringMode")) != "scored":
         raise ValueError("This unscored Round-Robin uses Round Played instead of score entry.")
     row = _get_round(next_event, round_number)
+    if is_world_cup(event):
+        if row["stage"] == "pool" and event["worldCup"].get("finalPools"):
+            raise ValueError("Opening scores are locked after World Cup finals start.")
+        if row["status"] != "saved" and round_number != event["currentRoundNumber"]:
+            raise ValueError("Enter World Cup scores in round order.")
     if row.get("generationPending"):
         raise ValueError("Select this round to generate its matchups before entering results.")
     if next_event.get("playoff") and int(round_number) != int(next_event.get("currentRoundNumber") or 1):
@@ -1571,6 +1589,8 @@ def save_generator_round(
         if blank_a != blank_b:
             raise ValueError("Enter both scores, or leave both blank for a game not played.")
         if blank_a:
+            if is_world_cup(event):
+                raise ValueError("World Cup requires a score for every game.")
             if is_moneyball(next_event):
                 raise ValueError("Moneyball requires scores for the complete fixed rotation; games cannot be marked not played.")
             if match_id in required_winners:
@@ -1587,6 +1607,8 @@ def save_generator_round(
             raise ValueError("Scores must be between 0 and 99.")
         if a == b:
             raise ValueError("Matches cannot end in a tie.")
+        if is_world_cup(event) and (match.get("scoreA"), match.get("scoreB")) != (a, b):
+            match["scoreVersion"] = match.get("scoreVersion", 0) + 1
         match["scoreA"] = a
         match["scoreB"] = b
         match["status"] = "scored"
@@ -1603,6 +1625,8 @@ def save_generator_round(
     row["savedAt"] = _now_iso()
     row["skippedAt"] = None
     row["skipReason"] = ""
+    if is_world_cup(event) and event["status"] == "completed":
+        require_finished_finals(next_event)
     return next_event
 
 
@@ -1639,6 +1663,8 @@ def mark_generator_round_played(event: dict[str, Any], *, round_number: int) -> 
 
 
 def skip_generator_round(event: dict[str, Any], *, round_number: int, reason: str = "") -> dict[str, Any]:
+    if is_world_cup(event):
+        raise ValueError("World Cup uses a fixed roster and complete rotations. Play the rounds in order.")
     next_event = copy.deepcopy(event)
     if is_moneyball(next_event):
         raise ValueError("Moneyball requires the complete fixed rotation. Choose another scheduled round instead of skipping.")
@@ -1674,6 +1700,8 @@ def skip_generator_round(event: dict[str, Any], *, round_number: int, reason: st
 
 def reopen_generator_round(event: dict[str, Any], *, round_number: int) -> dict[str, Any]:
     """Unlock a skipped round without changing games already sent onto court."""
+    if is_world_cup(event):
+        raise ValueError("World Cup uses a fixed roster and complete rotations. Play the rounds in order.")
     next_event = copy.deepcopy(event)
     if event.get("roundRobinHubId") and int(round_number) != int(event.get("currentRoundNumber") or 1):
         raise ValueError("An earlier or future round cannot be reopened in the hub.")
@@ -1713,6 +1741,8 @@ def complete_generator_event(event: dict[str, Any]) -> dict[str, Any]:
             and _get_round(event, int(event.get("currentRoundNumber") or 1)).get("status") not in {"saved", "played", "skipped"}
             and hub_auto_advance_boundary(event) is None):
         raise ValueError("Resolve the current round in the hub before finishing this round robin.")
+    if is_world_cup(next_event):
+        require_finished_finals(next_event)
     if is_moneyball(next_event) and not all_games_saved(next_event):
         raise ValueError("Save all scheduled Moneyball games before finishing and awarding the pool.")
     if next_event.get("playoff") and any(
@@ -1797,6 +1827,12 @@ def generator_event_standings(event: dict[str, Any]) -> list[dict[str, Any]]:
         return moneyball_standings(event)
     if event.get("playoff"):
         return copy.deepcopy(event["playoff"]["seedStandings"])
+    if is_world_cup(event):
+        return world_cup_standings(world_cup_view(event))
+    return _rank_standings(event, scored_player_totals(event))
+
+
+def scored_player_totals(event: dict[str, Any]) -> dict[str, dict[str, Any]]:
     participants = _participant_map(event)
     stats: dict[str, dict[str, Any]] = {}
     for participant in event.get("participants") or []:
@@ -1850,6 +1886,10 @@ def generator_event_standings(event: dict[str, Any]) -> list[dict[str, Any]]:
                 row["differential"] += points_for - points_against
                 row["wins" if points_for > points_against else "losses"] += 1
 
+    return stats
+
+
+def _rank_standings(event: dict[str, Any], stats: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     mode = normalize_standings_sort(event.get("standingsSort"))
 
     def sort_key(row: dict[str, Any]) -> tuple[Any, ...]:
@@ -2109,6 +2149,8 @@ def _recover_perfect_rotation(event: dict[str, Any]) -> bool:
 
 def select_generator_round(event: dict[str, Any], *, round_number: int) -> dict[str, Any]:
     """Choose a scheduled game without treating an unplayed round as skipped."""
+    if is_world_cup(event):
+        raise ValueError("World Cup uses a fixed roster and complete rotations. Play the rounds in order.")
     next_event = copy.deepcopy(event)
     if event.get("roundRobinHubId") and int(round_number) != int(event.get("currentRoundNumber") or 1):
         raise ValueError("Hub groups play rounds in order. Finish the current round and choose Next round.")
@@ -2144,7 +2186,9 @@ def select_generator_round(event: dict[str, Any], *, round_number: int) -> dict[
     return next_event
 
 
-def advance_generator_event(event: dict[str, Any]) -> dict[str, Any]:
+def advance_generator_event(
+    event: dict[str, Any], *, world_cup: dict[str, Any] | None = None, allow_manual_finals: bool = False,
+) -> dict[str, Any]:
     next_event = copy.deepcopy(event)
     current = int(next_event.get("currentRoundNumber") or 1)
     if event.get("roundRobinHubId") and any(
@@ -2155,6 +2199,10 @@ def advance_generator_event(event: dict[str, Any]) -> dict[str, Any]:
     row = _get_round(next_event, current)
     if str(row.get("status")) not in {"saved", "played", "skipped"}:
         raise ValueError("Save or skip the current round before continuing. Unscored Round-Robins may mark it played.")
+    if is_world_cup(next_event):
+        return advance_world_cup(next_event, world_cup, allow_manual=allow_manual_finals)
+    if world_cup is not None:
+        raise ValueError("This session is not a World Cup.")
     finish_after = next_event.get("hubFinishAfterRound")
     if next_event.get("roundRobinHubId") and finish_after is not None and current >= int(finish_after):
         return complete_generator_event(next_event)
@@ -2439,6 +2487,8 @@ def mutate_generator_roster(
     court_number: int | None = None,
     _hub_managed: bool = False,
 ) -> dict[str, Any]:
+    if is_world_cup(event):
+        raise ValueError("World Cup uses a fixed roster and complete rotations. Play the rounds in order.")
     if action == "remove" and participant_ids and event.get("roundRobinHubId"):
         raise ValueError("Remove hub players using the hub's player controls.")
     if event.get("roundRobinHubId") and not _hub_managed and not is_moneyball(event) and action != "seat_arrivals":
@@ -2602,6 +2652,7 @@ def schedule_export_rows(event: dict[str, Any]) -> list[dict[str, Any]]:
             rows.append({
                 "round": int(round_row.get("number") or 0),
                 "court": int(match.get("court") or 0),
+                **({"pool": match["courtLabel"], "stage": round_row["stage"]} if is_world_cup(event) else {}),
                 "play_format": generator_match_play_format(
                     match,
                     str(event.get("playFormat") or "doubles"),
@@ -2611,7 +2662,8 @@ def schedule_export_rows(event: dict[str, Any]) -> list[dict[str, Any]]:
                 "score_a": "",
                 "score_b": "",
                 "side_b": side_b,
-                "byes": byes,
+                "byes": ", ".join(participants[pid]["name"] for pid in match.get("byeParticipantIds", []))
+                if is_world_cup(event) else byes,
                 "status": str(round_row.get("status") or "preview"),
             })
         if not _round_matches(round_row):

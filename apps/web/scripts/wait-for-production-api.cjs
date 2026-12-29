@@ -67,6 +67,19 @@ function roundRobinHubReady(openapi) {
     ].every(([method, path]) => Boolean(openapi?.paths?.[path]?.[method]));
 }
 
+function worldCupReady(openapi) {
+  const schemas = openapi?.components?.schemas;
+  const admin = "/admin/clubs/{club_id}/play-generators/sessions/{session_key}/pools/{pool_key}";
+  const shared = "/clubs/{club_slug}/shared-play-generators/sessions/{session_key}/pools/{pool_key}";
+  return Boolean(schemas?.GeneratorStartRequest?.properties?.world_cup
+    && schemas?.WorldCupSetup?.properties?.pool_size?.enum?.includes(5)
+    && schemas?.ReviewPools?.properties?.placement_size?.enum?.includes(6)
+    && schemas?.ManualFinals?.properties?.action?.const === "manual_finals"
+    && openapi?.paths?.[admin + "/scores"]?.patch
+    && openapi?.paths?.[shared]?.get
+    && openapi?.paths?.[shared + "/scores"]?.patch);
+}
+
 function siteReliabilityReady(openapi) {
   const readsReady = [
     "/public/clubs/{slug}/site/shell",
@@ -162,7 +175,7 @@ async function waitForProductionApi({
 } = {}) {
   if (environment !== "production") return;
   const deadline = now() + timeoutMs;
-  console.log("Waiting for the production operations, weekly report, League Live, RR Hub, site reliability, starting-rating review, tournament partner lookup, tournament pool, and combined-division APIs before building the website.");
+  console.log("Waiting for the production operations, weekly report, League Live, RR Hub, World Cup, site reliability, starting-rating review, tournament partner lookup, tournament pool, and combined-division APIs before building the website.");
   while (now() < deadline) {
     try {
       const response = await request("https://api.juprleagues.com/health", {
@@ -174,8 +187,8 @@ async function waitForProductionApi({
         });
         if (contract.ok) {
           const openapi = await contract.json();
-          if (weeklyReportReady(openapi) && leagueLiveReady(openapi) && roundRobinHubReady(openapi) && siteReliabilityReady(openapi) && startingRatingReviewReady(openapi) && tournamentPartnerLookupReady(openapi) && tournamentPoolsReady(openapi) && tournamentCombinedDivisionsReady(openapi)) {
-            console.log("Production operations, weekly report, League Live, RR Hub, site reliability, starting-rating review, tournament partner lookup, tournament pool, and combined-division APIs are ready.");
+          if (weeklyReportReady(openapi) && leagueLiveReady(openapi) && roundRobinHubReady(openapi) && worldCupReady(openapi) && siteReliabilityReady(openapi) && startingRatingReviewReady(openapi) && tournamentPartnerLookupReady(openapi) && tournamentPoolsReady(openapi) && tournamentCombinedDivisionsReady(openapi)) {
+            console.log("Production operations, weekly report, League Live, RR Hub, World Cup, site reliability, starting-rating review, tournament partner lookup, tournament pool, and combined-division APIs are ready.");
             return;
           }
         }
@@ -188,7 +201,7 @@ async function waitForProductionApi({
   throw new Error("Production operations API is not ready. The current website remains active; retry after API verification.");
 }
 
-module.exports = { operationsReady, weeklyReportReady, leagueLiveReady, roundRobinHubReady, siteReliabilityReady, startingRatingReviewReady, tournamentPartnerLookupReady, tournamentPoolsReady, tournamentCombinedDivisionsReady, waitForProductionApi, REQUIRED_FLAGS };
+module.exports = { operationsReady, weeklyReportReady, leagueLiveReady, roundRobinHubReady, worldCupReady, siteReliabilityReady, startingRatingReviewReady, tournamentPartnerLookupReady, tournamentPoolsReady, tournamentCombinedDivisionsReady, waitForProductionApi, REQUIRED_FLAGS };
 if (require.main === module) {
   waitForProductionApi().catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

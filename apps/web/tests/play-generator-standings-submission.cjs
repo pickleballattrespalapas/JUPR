@@ -29,6 +29,7 @@ const mocks = {
   "@/components/GeneratorSubmission": submission,
   "@/components/GeneratorMoneyball": load("components/GeneratorMoneyball.tsx"),
     "@/components/GeneratorPlayoff": load("components/GeneratorPlayoff.tsx", { "@/components/PublicClubLink": Link }),
+  "@/components/WorldCupStandings": { __esModule: true, default: () => null },
   "@/components/PlayGeneratorStandingsTable": {
     __esModule: true,
     default: () => React.createElement("table", { "aria-label": "Standings" }),
