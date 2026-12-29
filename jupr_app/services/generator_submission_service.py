@@ -17,6 +17,7 @@ import pandas as pd
 from jupr_app.data.load import load_data
 from jupr_app.data.paged_reads import read_all_rows
 from jupr_app.domain.player_visibility import is_merged_player
+from jupr_app.domain.world_cup import is_world_cup, require_finished_finals
 from jupr_app.domain.moneyball_expectations import is_moneyball, validate_score
 from jupr_app.domain.matches.side_effects import ensure_notification_badge_job, queue_player_updates
 from jupr_app.services.admin_guarded_write_service import required_audit_event
@@ -304,12 +305,17 @@ def correct_generator_submission_scores(
     # Patch only scores. Completed ladder/playoff lineups describe games that
     # were actually played and must not be regenerated after a correction.
     for round_row in event.get("rounds") or []:
+        if is_world_cup(event) and round_row.get("stage") == "pool" and any(
+                key[0] == round_row["number"] for key in changes):
+            raise ValueError("Opening scores are locked after World Cup finals start.")
         originals = list(round_row.get("matches") or [])
         originals += [match for court in round_row.get("courts") or [] for match in court.get("matches") or []]
         for match in originals:
             change = changes.get((int(round_row.get("number") or 0), str(match.get("id"))))
             if change:
                 match.update(change["after"])
+    if is_world_cup(event):
+        require_finished_finals(event)
     state["page_state"]["event"] = event
     audit = dict(club_id=club_id, actor_email=actor_email, actor_role=actor_role,
         entity_type="play_generator_session", entity_id=session_key,

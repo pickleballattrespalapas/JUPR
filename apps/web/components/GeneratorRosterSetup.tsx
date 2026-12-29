@@ -49,6 +49,7 @@ type Props = {
   targetCount: number;
   fixedPlayerCount?: number;
   moneyballOnly?: boolean;
+  worldCup?: { counts: number[]; settings: React.ReactNode };
   sixPlayerMoneyballRounds?: 6 | 9;
   onSixPlayerMoneyballRoundsChange?: (rounds: 6 | 9) => void;
   participantText: string;
@@ -291,6 +292,7 @@ export default function GeneratorRosterSetup({
   targetCount,
   fixedPlayerCount,
   moneyballOnly,
+  worldCup,
   sixPlayerMoneyballRounds = 6,
   onSixPlayerMoneyballRoundsChange,
   participantText,
@@ -335,8 +337,8 @@ export default function GeneratorRosterSetup({
   );
   const minimumPlayers = playFormat === "singles" ? 2 : playFormat === "doubles_singles" ? 6 : 4;
   const participantCounts = useMemo(
-    () => Array.from({ length: 40 - minimumPlayers + 1 }, (_, index) => minimumPlayers + index).filter(count => !moneyballOnly || count === 6 || count % 4 === 0 || count % 4 === 1),
-    [minimumPlayers, moneyballOnly]
+    () => worldCup?.counts ?? Array.from({ length: 40 - minimumPlayers + 1 }, (_, index) => minimumPlayers + index).filter(count => !moneyballOnly || count === 6 || count % 4 === 0 || count % 4 === 1),
+    [minimumPlayers, moneyballOnly, worldCup?.counts]
   );
   const setup = useMemo(
     () => recommendedGeneratorSetup(generatorKind, playFormat, targetCount, doublesCourtCount, singlesCourtCount, moneyballOnly, sixPlayerMoneyballRounds),
@@ -593,7 +595,7 @@ export default function GeneratorRosterSetup({
             </label>
           </>
         ) : null}
-        <div
+        {worldCup ? <div style={{ gridColumn: "1 / -1", minWidth: 0 }}>{worldCup.settings}</div> : <div
           aria-live="polite"
           style={{
             border: "1px solid #bfdbfe",
@@ -629,7 +631,7 @@ export default function GeneratorRosterSetup({
             ) : ""}
             {generatorKind === "round_robin" && playFormat === "doubles" && !moneyballOnly && !fixedPlayerCount ? " A perfect partner-and-opponent rotation is the first priority, including compatible roster changes. Adaptive rounds balance assigned byes before game counts." : ""}
           </small>
-        </div>
+        </div>}
       </div>
 
       <div style={{ display: "grid", gap: "0.5rem" }}>
@@ -787,7 +789,7 @@ export default function GeneratorRosterSetup({
           {countMessage}
         </p>
         <p role="status" style={{ margin: "0.25rem 0 0", color: "#64748b", fontSize: "0.9rem" }}>
-          {linkedCount} linked to club profiles · {manualCount} unlinked. {moneyballOnly || fixedPlayerCount ? "The lineup order sets the fixed Moneyball schedule." : "The lineup order sets the starting order and who gets the first bye."}
+          {linkedCount} linked to club profiles · {manualCount} unlinked. {worldCup ? "Preview the opening pools to check the draw before starting." : moneyballOnly || fixedPlayerCount ? "The lineup order sets the fixed Moneyball schedule." : "The lineup order sets the starting order and who gets the first bye."}
         </p>
         {pickerMessage ? (
           <p role="status" aria-live="polite" style={{ margin: "0.25rem 0 0", color: "#1d4ed8" }}>

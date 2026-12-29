@@ -75,6 +75,7 @@ async function standingsRequest(admin, fail = false) {
     "@/components/GeneratorMoneyballExpectations": load("components/GeneratorMoneyballExpectations.tsx"),
     "@/components/GeneratorPlayoff": playoffModule,
     "@/components/GeneratorSubmission": load("components/GeneratorSubmission.tsx"),
+    "@/components/WorldCupStandings": { __esModule: true, default: () => null },
     "@/components/PlayGeneratorStandingsTable": { __esModule: true, default: () => h("table"), standingsSortLabel: () => "Total wins" }
   };
   const Component = load(admin ? "app/admin/play-generators/GeneratorStandings.tsx" : "app/clubs/[clubSlug]/play-generators/PublicGeneratorStandings.tsx", mocks).default;

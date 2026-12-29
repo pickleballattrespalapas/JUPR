@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from services.api.generator_request_models import GeneratorScoreInput, require_unique_match_ids
+from services.api.generator_request_models import GeneratorScoreInput, AdminWorldCupAction, WorldCupSetup, require_unique_match_ids
 
+import hashlib
 import os
 from uuid import UUID
 from typing import Any
@@ -59,11 +60,13 @@ from jupr_app.services.direct_match_entry_service import (
 )
 from jupr_app.services.public_live_operation_service import PublicLiveConflictError
 from jupr_app.services.generator_sharing_service import manage_generator_sharing
-from services.api.shared_play_generator_routes import GeneratorSharingRequest
+from services.api.shared_play_generator_routes import GeneratorSharingRequest, PoolLinkRequest, PoolGameRequest
+from jupr_app.services.world_cup_pool_service import manage_pool_link, score_world_cup_game
 
 
 class GeneratorPreviewRequest(BaseModel):
-    event_format: str = Field(default="standard", pattern=r"^(standard|moneyball_expectations)$")
+    event_format: str = Field(default="standard", pattern=r"^(standard|moneyball_expectations|world_cup)$")
+    world_cup: WorldCupSetup | None = None
     generator_kind: str = Field(pattern=r"^(round_robin|ladder)$")
     play_format: str = Field(pattern=r"^(singles|doubles|doubles_singles)$")
     title: str = Field(default="Play session", max_length=160)
@@ -122,6 +125,7 @@ class GeneratorSelectRequest(GeneratorDurableRequest):
 
 
 class GeneratorAdvanceRequest(GeneratorDurableRequest):
+    world_cup: AdminWorldCupAction | None = None
     source: str = "next_play_generator_advance"
 
 
@@ -231,6 +235,8 @@ def _model_payload(model: BaseModel) -> dict[str, Any]:
     # profile links were supported. Nonempty maps remain part of the intent.
     if payload.get("participant_player_ids") == {}:
         payload.pop("participant_player_ids")
+    if payload.get("world_cup") is None:
+        payload.pop("world_cup", None)
     if payload.get("registration_hub_id") is None:
         payload.pop("registration_hub_id", None)
     return payload
@@ -333,15 +339,36 @@ def install_admin_play_generator_routes(app, *, get_supabase_client) -> None:
     """Install durable Round-Robin and Ladder Generator administration routes."""
 
     @app.post("/admin/clubs/{club_id}/play-generators/sessions/{session_key}/sharing")
-    def manage_sharing(club_id: str, session_key: str, payload: GeneratorSharingRequest,
+    def manage_sharing(club_id: str, session_key: str, payload: GeneratorSharingRequest | PoolLinkRequest,
                        authorization: str | None = auth_header()) -> dict[str, Any]:
         _require_write_gate(club_id)
         supabase = get_supabase_client()
         _resolve_role_or_403(supabase=supabase, club_id=club_id, authorization=authorization,
                              source="generator_sharing")
         try:
+            if isinstance(payload, PoolLinkRequest):
+                return manage_pool_link(supabase, club_id=club_id, session_key=session_key,
+                                        admin_authorized=True, **payload.model_dump(exclude={"edit_token"}))
             return manage_generator_sharing(supabase, club_id=club_id, session_key=session_key,
                 action=payload.action, expected_version=payload.expected_version, admin_authorized=True)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            _handle(exc)
+
+    @app.patch("/admin/clubs/{club_id}/play-generators/sessions/{session_key}/pools/{pool_key}/scores")
+    def save_pool_score(club_id: str, session_key: str, pool_key: str, payload: PoolGameRequest,
+                        authorization: str | None = auth_header()) -> dict[str, Any]:
+        _require_write_gate(club_id)
+        supabase = get_supabase_client()
+        email, _ = _resolve_role_or_403(supabase=supabase, club_id=club_id, authorization=authorization,
+                                        source="world_cup_scores")
+        try:
+            return score_world_cup_game(
+                supabase, club_id=club_id, session_key=session_key, pool_key=pool_key, admin_authorized=True,
+                game=payload.model_dump(exclude={"idempotency_key"}), idempotency_key=payload.idempotency_key,
+                requester_hash=hashlib.sha256(f"{club_id}:world-cup:{email}".encode()).hexdigest(),
+            )
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:
@@ -489,6 +516,7 @@ def install_admin_play_generator_routes(app, *, get_supabase_client) -> None:
                 scoring_mode=payload.scoring_mode,
                 rating_mode=payload.rating_mode,
                 event_format=payload.event_format,
+                world_cup=payload.world_cup.model_dump() if payload.world_cup else None,
             )
         except Exception as exc:
             _handle(exc)
@@ -570,6 +598,7 @@ def install_admin_play_generator_routes(app, *, get_supabase_client) -> None:
                     scoring_mode=payload.scoring_mode,
                     rating_mode=payload.rating_mode,
                     event_format=payload.event_format,
+                    world_cup=payload.world_cup.model_dump() if payload.world_cup else None,
                     actor_email=actor_email,
                     actor_role=actor_role,
                     source=payload.source,
@@ -964,6 +993,7 @@ def install_admin_play_generator_routes(app, *, get_supabase_client) -> None:
                 source=payload.source,
                 mutate=lambda: advance_play_generator_session(
                     supabase,
+                    world_cup=payload.world_cup.model_dump() if payload.world_cup else None,
                     club_id=str(club_id),
                     session_key=str(session_key),
                     expected_version=payload.expected_version,

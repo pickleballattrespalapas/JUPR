@@ -97,6 +97,8 @@ def list_round_robin_hubs(db: Any, *, club_id: str) -> dict[str, Any]:
         state, event = row.get("state") or {}, _event(row)
         if state.get("mode") not in GENERATOR_MODES or event.get("generatorKind") != "round_robin" or _is_locked(row):
             continue
+        if event.get("eventFormat") == "world_cup":
+            continue  # This session already runs all its pools on one fixed schedule.
         if event.get("hubSupplementalDraft"):
             continue  # Only the exact original extra-game request may attach its draft.
         if state.get("mode") == "public_play_generator" and row.get("expires_at"):

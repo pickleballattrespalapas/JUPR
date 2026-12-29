@@ -1,5 +1,8 @@
 "use client";
 
+import { WorldCupPools } from "@/components/WorldCupPools";
+import type { CupView } from "@/lib/worldCup";
+
 import GeneratorMoneyballExpectations, { type MoneyballExpectation, type MoneyballExpectationFormat } from "@/components/GeneratorMoneyballExpectations";
 
 
@@ -82,7 +85,8 @@ type GeneratorEvent = {
   name: string;
   playoff?: { format: string };
   generatorKind: GeneratorKind;
-  eventFormat?: "standard" | "moneyball_expectations";
+  eventFormat?: "standard" | "moneyball_expectations" | "world_cup";
+  worldCup?: { finalPools?: unknown[] };
   playFormat: PlayFormat;
   scoringMode?: ScoringMode;
   status: string;
@@ -101,6 +105,7 @@ type GeneratorEvent = {
 };
 
 type GeneratorSession = {
+  world_cup?: CupView;
   capabilities?: { can_manage: boolean; can_score: boolean; unavailable_reason: string | null };
   round_robin_hub_id?: string | null;
   submission?: GeneratorSubmissionStatus | null;
@@ -610,7 +615,9 @@ export default function GeneratorRoundRunner({
   const scoredSession = scoringMode === "scored";
   const resultsLocked = Boolean(session?.submission || session?.official_publish?.published_at || session?.official_publish?.published_match_ids?.length);
   const canManage = Boolean(accessToken) && !resultsLocked && session?.capabilities?.can_manage !== false;
-  const batchDepartures = generatorKind === "round_robin" && !session?.round_robin_hub_id && event?.eventFormat !== "moneyball_expectations";
+  const worldCup = event?.eventFormat === "world_cup";
+  const reviewCup = worldCup && event.rounds.every(row => row.status === "saved");
+  const batchDepartures = !worldCup && generatorKind === "round_robin" && !session?.round_robin_hub_id && event?.eventFormat !== "moneyball_expectations";
   const canScore = canManage && session?.capabilities?.can_score !== false;
   const canEditRound =
     canScore && !round?.generationPending &&
@@ -619,15 +626,16 @@ export default function GeneratorRoundRunner({
     (isCurrent || (generatorKind === "round_robin" && !event?.playoff)) &&
     round?.status === "active";
   const canEditSavedScores =
+    !(worldCup && round?.stage === "pool" && event.worldCup?.finalPools) &&
     canScore && scoredSession && round?.status === "saved" &&
     (!session?.round_robin_hub_id || roundNumber <= Number(event?.currentRoundNumber || 1)) &&
     (session?.status === "active" || session?.status === "completed") &&
     (isCurrent || (generatorKind === "round_robin" && !event?.playoff));
   const editingScores = canEditSavedScores && editingSavedScores;
-  const canClearSavedRound = canScore && generatorKind === "round_robin" && round?.status === "saved" && !event?.playoff && event?.eventFormat !== "moneyball_expectations";
-  const canReopenRound = canManage && !session?.round_robin_hub_id && !event?.playoff && generatorKind === "round_robin" && round?.status === "skipped";
+  const canClearSavedRound = !worldCup && canScore && generatorKind === "round_robin" && round?.status === "saved" && !event?.playoff && event?.eventFormat !== "moneyball_expectations";
+  const canReopenRound = !worldCup && canManage && !session?.round_robin_hub_id && !event?.playoff && generatorKind === "round_robin" && round?.status === "skipped";
   const hasOtherOpenRound = event?.rounds.some(row => row.status === "active" && row.number !== event.currentRoundNumber) ?? false;
-  const canFinishSession = canManage && (event?.eventFormat !== "moneyball_expectations" || event.rounds.every(row => row.status === "saved")) && !event?.playoff && generatorKind === "round_robin" && session?.status === "active" && isCurrent && !hasOtherOpenRound && (!session?.round_robin_hub_id || ((["saved", "played", "skipped"].includes(round?.status || "") || hubAutoAdvanceBoundary(event) !== null) && !event?.hubAssignedMatchIds?.length));
+  const canFinishSession = !worldCup && canManage && (event?.eventFormat !== "moneyball_expectations" || event.rounds.every(row => row.status === "saved")) && !event?.playoff && generatorKind === "round_robin" && session?.status === "active" && isCurrent && !hasOtherOpenRound && (!session?.round_robin_hub_id || ((["saved", "played", "skipped"].includes(round?.status || "") || hubAutoAdvanceBoundary(event) !== null) && !event?.hubAssignedMatchIds?.length));
   const draftScoreCount = scoredSession ? matches.reduce((count, match) => count + (["a", "b"] as const)
     .filter(side => {
       const saved = side === "a" ? match.scoreA : match.scoreB;
@@ -675,7 +683,7 @@ export default function GeneratorRoundRunner({
     if (!request) {
       try {
         const requiredWinnerIds = (event?.rounds || []).flatMap(row => flattenMatches(row).flatMap(match => match.sourceMatchIds || []));
-        const scoreRows = submittedScoreRows(matches, scores, event?.eventFormat === "moneyball_expectations", requiredWinnerIds);
+        const scoreRows = submittedScoreRows(matches, scores, worldCup ? "world_cup" : event?.eventFormat === "moneyball_expectations", requiredWinnerIds);
         request = { context, path: `/admin/clubs/${encodeURIComponent(clubId)}/play-generators/sessions/${encodeURIComponent(sessionKey)}/rounds/${roundNumber}/scores`,
           body: JSON.stringify({ scores: scoreRows, expected_version: session.version, idempotency_key: operationKey("scores") }) };
       } catch (error) {
@@ -863,7 +871,7 @@ export default function GeneratorRoundRunner({
     setBusy(true);
     setMessage(null);
     try {
-      if (canManage && !session.round_robin_hub_id && !event.playoff && ["preview", "active", "skipped"].includes(target.status)) {
+      if (!worldCup && canManage && !session.round_robin_hub_id && !event.playoff && ["preview", "active", "skipped"].includes(target.status)) {
         await runMutation(`/admin/clubs/${encodeURIComponent(clubId)}/play-generators/sessions/${encodeURIComponent(sessionKey)}/rounds/${number}/select`, {});
       }
       navigate(roundPath(generatorKind, sessionKey, number));
@@ -1050,6 +1058,24 @@ export default function GeneratorRoundRunner({
     );
   }
 
+  if (worldCup && session.world_cup?.pools && !pendingScoreSave) {
+    return <div style={{ display: "grid", gap: "1rem", minWidth: 0 }} onClickCapture={captureSessionNavigation}>
+      <article style={{ ...cardStyle, minWidth: 0 }}>
+        {!embedded && <Link href="/admin/round-robin-generator">← Round-Robin Generator</Link>}
+        <h1 style={{ margin: ".5rem 0", overflowWrap: "anywhere" }}>{session.title}</h1>
+        <p style={{ margin: 0, color: "#475569" }}>World Cup · Rotating doubles · {session.rating_mode === "rated" ? "Rated" : "Unrated"}</p>
+        <GeneratorSessionDetails key={sessionKey} apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} session={session} adminToken={accessToken || undefined} locked={resultsLocked || !canManage} disabled={busy || Boolean(pendingScoreSave) || editingScores || (canEditRound && anyDraftScore)} scored={scoredSession} onSaved={applySession} />
+      </article>
+      {message && <p role="status">{message}</p>}
+      <WorldCupPools key={sessionKey + session.world_cup.phase} view={session.world_cup}
+        apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version}
+        adminToken={accessToken || undefined}
+        active={session.status === "active"} canScore={canScore && !pendingScoreSave} disabled={busy}
+        reload={loadSession} standingsHref={standingsPath(sessionKey)} />
+      {generatorKind === "round_robin" ? <details style={cardStyle}><summary style={{ cursor: "pointer", fontWeight: 700 }}>Whole-event sharing</summary><GeneratorSharing poolEvent apiBase={apiBase} clubId={clubId} sessionKey={sessionKey} version={session.version} adminToken={accessToken || undefined} locked={resultsLocked || !canManage} disabled={busy || Boolean(pendingScoreSave) || editingScores || (canEditRound && anyDraftScore)} onChanged={async () => { await loadSession(); }} /></details> : null}
+    </div>;
+  }
+
   const previousRound = roundNumber > 1 ? roundNumber - 1 : null;
   const nextExisting = event.rounds.some((row) => row.number === roundNumber + 1)
     ? roundNumber + 1
@@ -1101,7 +1127,7 @@ export default function GeneratorRoundRunner({
         <article style={{ ...cardStyle, background: "#ecfdf5", borderColor: "#86efac" }}>
           <h2 style={{ marginTop: 0 }}>Session complete</h2>
           <p style={{ marginBottom: 0, color: "#166534" }}>Review the saved session history below.</p>
-          {generatorKind === "round_robin" && canManage && !session.round_robin_hub_id && !editingScores && !event.playoff && event.eventFormat !== "moneyball_expectations" ? (
+          {generatorKind === "round_robin" && canManage && !session.round_robin_hub_id && !editingScores && !event.playoff && !worldCup && event.eventFormat !== "moneyball_expectations" ? (
             <button type="button" onClick={() => void advanceRound()} disabled={busy || Boolean(pendingScoreSave)} style={{ ...primaryButton, marginTop: "1rem" }}>
               {busy ? "Continuing…" : "Keep playing"}
             </button>
@@ -1109,14 +1135,14 @@ export default function GeneratorRoundRunner({
         </article>
       ) : null}
 
-      {generatorKind === "round_robin" && !event.playoff && event.eventFormat !== "moneyball_expectations" ? <p>The rounds shown are a preview, not a limit. Continue to create additional rounds when you need them.</p> : null}
+      {generatorKind === "round_robin" && !event.playoff && !worldCup && event.eventFormat !== "moneyball_expectations" ? <p>The rounds shown are a preview, not a limit. Continue to create additional rounds when you need them.</p> : null}
 
       {generatorKind === "round_robin" && !event.playoff ? (
         <GeneratorRoundSchedule rounds={session.round_robin_hub_id ? event.rounds.filter(row => row.number <= visibleRoundLimit) : event.rounds} participants={event.participants}
           selectedRound={roundNumber} currentRound={event.currentRoundNumber}
           disabled={busy || Boolean(pendingScoreSave) || editingScores || (canEditRound && anyDraftScore)}
           unsaved={editingScores || (canEditRound && anyDraftScore)}
-          perfect={Boolean(event.perfectRotation)} adaptive={Boolean(event.adaptiveFromRound)} moneyball={event.eventFormat === "moneyball_expectations"}
+          perfect={Boolean(event.perfectRotation)} adaptive={Boolean(event.adaptiveFromRound)} worldCup={worldCup} moneyball={event.eventFormat === "moneyball_expectations"}
           hubManaged={Boolean(session.round_robin_hub_id)}
           onOpen={number => void openScheduledRound(number)} />
       ) : null}
@@ -1294,7 +1320,7 @@ export default function GeneratorRoundRunner({
         </div>
 
         {scoredSession && (canEditRound || editingScores) ? <p>
-          {event.eventFormat === "moneyball_expectations" ? "Enter every score before submitting the Moneyball rotation." : "Leave both scores blank for an unplayed game. Enter both scores for a played game. Blank games are marked not played only when you submit."}
+          {worldCup ? "Enter both scores for every game. After the last round, review the standings." : event.eventFormat === "moneyball_expectations" ? "Enter every score before submitting the Moneyball rotation." : "Leave both scores blank for an unplayed game. Enter both scores for a played game. Blank games are marked not played only when you submit."}
         </p> : null}
 
         {canEditRound ? (
@@ -1309,7 +1335,7 @@ export default function GeneratorRoundRunner({
                   {busy ? "Saving…" : "Round Played"}
                 </button>
               )}
-              {round.stage !== "playoff" && event.eventFormat !== "moneyball_expectations" ? <><input
+              {!worldCup && round.stage !== "playoff" && event.eventFormat !== "moneyball_expectations" ? <><input
                 value={skipReason}
                 onChange={(event_) => setSkipReason(event_.target.value)}
                 placeholder="Optional skip reason"
@@ -1398,7 +1424,9 @@ export default function GeneratorRoundRunner({
         ) : null}
 
         {canManage && !editingScores && isCurrent && ["saved", "played", "skipped"].includes(round.status) && session.status === "active" ? (
-            <button
+            reviewCup ? <Link href={standingsPath(sessionKey)} style={{ ...primaryButton, display: "inline-block", textDecoration: "none", marginTop: "1rem" }}>
+              {round.stage === "pool" ? "Review final pools" : "Review World Cup results"}
+            </Link> : <button
               type="button"
               onClick={() => void advanceRound()}
               disabled={busy || Boolean(pendingScoreSave)}
@@ -1434,7 +1462,7 @@ export default function GeneratorRoundRunner({
         ) : null}
       </article>
 
-      {canManage && isCurrent && session.status === "active" && !event.playoff ? (
+      {!worldCup && canManage && isCurrent && session.status === "active" && !event.playoff ? (
         <article style={cardStyle}>
           <h2 style={{ marginTop: 0 }}>{event.eventFormat === "moneyball_expectations" ? "Substitute a player" : "Adaptive roster"}</h2>
           <p style={{ color: "#475569" }}>
