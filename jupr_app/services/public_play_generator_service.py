@@ -1216,7 +1216,7 @@ def build_public_play_generator_export(
             for game in pool["games"]:
                 writer.writerow([game["round"], f"{pool['label']} · Court {game['court']}",
                                  " / ".join(game["sideA"]), game["scoreA"], game["scoreB"], " / ".join(game["sideB"]),
-                                 "", "saved" if game["scoreA"] is not None else "scheduled"])
+                                 " / ".join(game.get("byes", [])), "saved" if game["scoreA"] is not None else "scheduled"])
     for round_row in ([] if is_world_cup(event) else event.get("rounds") or []):
         matches = list(round_row.get("matches") or []) or [
             match

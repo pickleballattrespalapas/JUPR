@@ -1,6 +1,6 @@
 "use client";
 
-import { cupCount, cupCounts, cupSettings, type CupPreview } from "@/lib/worldCup";
+import { cupCount, cupCounts, cupSettings, poolRounds, type CupPreview } from "@/lib/worldCup";
 import { WorldCupDraw, WorldCupSetup, openingCards } from "@/components/WorldCupSetup";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,6 +32,7 @@ type Participant = {
 };
 
 type MatchRow = {
+  byeParticipantIds?: string[];
   courtLabel?: string;
   id: string;
   round?: number;
@@ -465,7 +466,7 @@ export default function GeneratorWorkspace({
       title: title.trim(),
       participant_names: participantNames,
       participant_player_ids: participantPlayerIds,
-      total_rounds: worldCup ? cup.pool_size - 1 : automaticSetup.totalRounds,
+      total_rounds: worldCup ? poolRounds(cup.pool_size) : automaticSetup.totalRounds,
       // Zero lets the engine recalculate courts as late arrivals join later rounds.
       court_count: generatorKind === "round_robin" && playFormat !== "doubles_singles"
         ? 0
@@ -593,7 +594,7 @@ export default function GeneratorWorkspace({
           "",
           "",
           sideLabel(match.sideB || match.teamB, participants),
-          byes
+          preview.worldCup ? (match.byeParticipantIds ?? []).map(id => participants.get(id)?.name || id).join(" / ") : byes
         ]);
       }
     }
@@ -618,7 +619,7 @@ export default function GeneratorWorkspace({
     const margin = 24;
     const titleHeight = 34;
     const blocks = preview.worldCup ? openingCards(preview.worldCup, participants, preview.rounds)
-      .map(pool => [pool.label, ...pool.games.map(g => "R" + g.round + " C" + g.court + " " + g.a + " ___ - ___ " + g.b)])
+      .map(pool => [pool.label, ...pool.games.map(g => "R" + g.round + " C" + g.court + " " + g.a + " ___ - ___ " + g.b + (g.bye ? "  Bye - " + g.bye : ""))])
       : preview.rounds.map((round) => {
       const lines = [`Round ${round.number}`];
       for (const match of flattenMatches(round)) {

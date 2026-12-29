@@ -149,8 +149,8 @@ export default function WorldCupStandings({ view, onAction, busy, allowManual = 
       <h2 style={{ margin: 0, color: "#115e59" }}>{view.champion ? "World Cup champion · " + view.champion : final ? "Final pools" : review ? "Pool play complete" : "Pool play"}</h2>
       <p style={{ marginBottom: 0 }}>{final ? "Only championship games decide the winner. Each placement pool has its own range of finishing places." : qualification(view.opening.length, title) + " All remaining players move into placement pools."} {cupTiebreak}</p>
     </header>
-    {review && onAction && <details style={box} open={pendingChange || undefined}>
-      <summary style={{ cursor: "pointer", fontWeight: 750 }}>Change final pool sizes</summary>
+    {review && onAction && <details style={box} open={count === 10 || pendingChange || undefined}>
+      <summary style={{ cursor: "pointer", fontWeight: 750 }}>{count === 10 ? "Choose a final four or final five" : "Change final pool sizes"}</summary>
       <fieldset style={{ border: 0, padding: 0, margin: ".75rem 0 0", minWidth: 0 }} disabled={busy}>
         <WorldCupSetup count={count} finalsOnly value={choice ?? { pool_size: view.poolSize, championship_size: title, placement_size: placement, draw: "manual" }} onChange={setChoice} />
         {pendingChange && <button type="button" style={button} onClick={() => onAction({ action: "review", championship_size: choice.championship_size, placement_size: choice.placement_size })}>Update proposed pools</button>}

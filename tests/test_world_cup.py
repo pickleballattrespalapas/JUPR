@@ -146,6 +146,69 @@ def test_twelve_best_second_wins_wildcard_no_leapfrogging_by_thirds():
     assert len(finals(changed)["rounds"]) == 10
 
 
+@pytest.mark.parametrize("championship,placement", [(5, 5), (4, 6)])
+def test_ten_players_rotate_byes_qualify_and_play_out_all_places(championship, placement):
+    from jupr_app.domain.adaptive_play_engine import schedule_export_rows
+
+    e = start_generator_event(preview(10, 5, championship, placement))
+    assert e["totalRounds"] == 5 and e["courtCount"] == 2
+    assert [r["byes"] for r in schedule_export_rows(e)[:2]] == ["Player 5", "Player 10"]
+
+    def check_pool(card):
+        players = {p["name"] for p in card["players"]}
+        size = len(players)
+        assert len(card["games"]) == {4: 3, 5: 5, 6: 9}[size]
+        rests, partners, opponents = Counter(), Counter(), Counter()
+        previous = set()
+        for g in card["games"]:
+            a, b = g["sideA"], g["sideB"]
+            sitting = set(g.get("byes", []))
+            assert sitting == players - set(a + b)
+            assert not previous & sitting
+            previous = sitting
+            rests.update(sitting)
+            partners.update([frozenset(a), frozenset(b)])
+            opponents.update(frozenset([x, y]) for x in a for y in b)
+        for player in players:
+            assert rests[player] == {4: 0, 5: 1, 6: 3}[size]
+            assert sorted(n for pair, n in partners.items() if player in pair) == (
+                [1, 1, 1, 1, 2] if size == 6 else [1] * (size - 1))
+            assert sorted(n for pair, n in opponents.items() if player in pair) == (
+                [2, 2, 2, 3, 3] if size == 6 else [2] * (size - 1))
+
+    for card in world_cup_view(e)["pools"]:
+        check_pool(card)
+    e = play(e)
+    top, other = world_cup_view(e)["projected"]
+    assert [r["place"] for r in top["rows"]] == [1, 1, 2, 2, 3][:championship]
+    assert [r["pool"] for r in top["rows"] if r["wildCard"]] == (["Pool B"] if championship == 5 else [])
+    assert other["label"] == f"Places {championship + 1}–10"
+    e = finals(e)
+    assert e["currentRoundNumber"] == 6 and e["totalRounds"] == (10 if placement == 5 else 14)
+    for court, card in enumerate(world_cup_view(e)["pools"], 1):
+        check_pool(card)
+        assert all(g["court"] == court for g in card["games"])
+    e = advance_generator_event(resolve(play(e)))
+    rows = generator_event_standings(e)
+    assert [r["rank"] for r in rows] == list(range(1, 11))
+    assert [r["matches"] for r in rows] == ([4]*10 if championship == 5 else [3]*4 + [6]*6)
+    assert len(_saved_matches(e)) == (20 if championship == 5 else 22)
+    assert world_cup_view(e)["champion"] == rows[0]["name"]
+
+
+def test_ten_switching_to_four_removes_only_the_third_place_wildcard_decision():
+    e = play(start_generator_event(preview(10, 5, 5, 5)), [[(11, i)] * 2 for i in range(1, 6)])
+    assert [tie["label"] for tie in world_cup_view(e)["ties"]] == ["Pool place 3"]
+    with pytest.raises(ValueError, match="Resolve ties"):
+        finals(e)
+    four = advance_generator_event(e, world_cup={"action": "review", "championship_size": 4, "placement_size": 6})
+    assert not world_cup_view(four)["ties"]
+    assert [r["place"] for r in world_cup_view(four)["projected"][0]["rows"]] == [1, 1, 2, 2]
+    again = advance_generator_event(four, world_cup={"action": "review", "championship_size": 5, "placement_size": 5})
+    assert world_cup_view(again)["ties"] == world_cup_view(e)["ties"]
+    assert world_cup_view(resolve(again))["projected"][0]["rows"][-1]["pool"] == "Pool B"
+
+
 def test_points_break_equal_wins_and_differential_then_organizer_decides_wildcard():
     games = [[(11, i), (12, i + 1), (11, i + 1)] for i in (1, 2, 3)]
     e = play(start_generator_event(preview()), games)
@@ -180,6 +243,8 @@ def test_exact_ties_in_pool_and_finals_never_decided_by_seed():
 
 
 @pytest.mark.parametrize("settings", [dict(n=7), dict(n=14), dict(n=12, size=8), dict(n=8, size=8),
+    dict(n=10), dict(n=10, size=5, championship=5, placement=6), dict(n=10, size=5, placement=5),
+    dict(n=20, size=5, championship=5, placement=5), dict(n=16, size=4, championship=4, placement=6),
     dict(n=16,size=5), dict(n=20,championship=4), dict(n=36,championship=8), dict(n=16,placement=8),
     dict(play_format="singles"), dict(scoring_mode="unscored"), dict(generator_kind="ladder"),
     dict(n=12, court_count=2), dict(draw="invalid"), dict(player_ids=[1]*12)])
