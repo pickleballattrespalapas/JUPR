@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { operationsReady, weeklyReportReady, leagueLiveReady, roundRobinHubReady, siteReliabilityReady, startingRatingReviewReady, tournamentPartnerLookupReady, tournamentPoolsReady, tournamentCombinedDivisionsReady, waitForProductionApi, REQUIRED_FLAGS } = require("../scripts/wait-for-production-api.cjs");
+const { operationsReady, weeklyReportReady, leagueLiveReady, roundRobinHubReady, worldCupReady, siteReliabilityReady, startingRatingReviewReady, tournamentPartnerLookupReady, tournamentPoolsReady, tournamentCombinedDivisionsReady, waitForProductionApi, REQUIRED_FLAGS } = require("../scripts/wait-for-production-api.cjs");
 const ready = { ok: true, club_website_settings_available: true, interclub_seasons_available: true, environment: "production", fly_app_name: "juprleagues-api",
   supabase_project_ref: "dnoockbwfenunhcibwfn", production_business_write_policy: "enabled",
   staging_write_wave: "none", badges_enabled: false, badge_worker_mode: "disabled", badge_queue_leases_enabled: false,
@@ -31,6 +31,15 @@ contract.components.schemas.GeneratorStartRequest = { properties: {
   registration_hub_id: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] },
   participant_names: { type: "array" },
 } };
+const adminPool = "/admin/clubs/{club_id}/play-generators/sessions/{session_key}/pools/{pool_key}";
+const sharedPool = "/clubs/{club_slug}/shared-play-generators/sessions/{session_key}/pools/{pool_key}";
+contract.paths[adminPool + "/scores"] = { patch: {} };
+contract.paths[sharedPool] = { get: {} };
+contract.paths[sharedPool + "/scores"] = { patch: {} };
+contract.components.schemas.GeneratorStartRequest.properties.world_cup = { anyOf: [{ type: "object" }, { type: "null" }] };
+contract.components.schemas.WorldCupSetup = { properties: { pool_size: { enum: [4, 5, 8] } } };
+contract.components.schemas.ReviewPools = { properties: { placement_size: { enum: [4, 5, 6, 8] } } };
+contract.components.schemas.ManualFinals = { properties: { action: { const: "manual_finals" } } };
 const reliabilityReads = [
   "/public/clubs/{slug}/site/shell",
   "/public/clubs/{slug}/site/logo",
@@ -329,6 +338,26 @@ contract.components.schemas.AdminTournamentDrawCombineRequest = {
     pause: async () => { clock += 10000; }, request: async (url) => ({ ok: true,
       json: async () => url.endsWith('/openapi.json') ? (++contracts === 1 ? beforePartnerLookup : contract) : ready }) });
   assert.equal(contracts, 2, "The updated partner editor waits until its lookup endpoint is deployed");
+  assert.equal(worldCupReady(contract), true);
+  assert.equal(worldCupReady({}), false);
+  for (const removeFeature of [
+    api => { delete api.paths[sharedPool]; },
+    api => { delete api.paths[sharedPool + "/scores"].patch; },
+    api => { delete api.paths[adminPool + "/scores"].patch; },
+    api => { delete api.components.schemas.GeneratorStartRequest.properties.world_cup; },
+    api => { api.components.schemas.WorldCupSetup.properties.pool_size.enum = [4, 8]; },
+    api => { api.components.schemas.ReviewPools.properties.placement_size.enum = [4, 5, 8]; },
+    api => { delete api.components.schemas.ManualFinals; },
+  ]) {
+    const previousApi = structuredClone(contract);
+    removeFeature(previousApi);
+    assert.equal(worldCupReady(previousApi), false);
+    clock = contracts = 0;
+    await waitForProductionApi({ environment: "production", now: () => clock,
+      pause: async () => { clock += 10000; }, request: async (url) => ({ ok: true,
+        json: async () => url.endsWith('/openapi.json') ? (++contracts === 1 ? previousApi : contract) : ready }) });
+    assert.equal(contracts, 2, "Wait for World Cup support before releasing the new controls");
+  }
   for (const [reason, previousApi] of incompletePoolContracts) {
     clock = 0;
     contracts = 0;
