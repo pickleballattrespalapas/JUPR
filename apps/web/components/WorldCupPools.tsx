@@ -144,6 +144,7 @@ function Announce({ pool, games }: { pool: PoolCard; games: PoolGame[] }) {
   const [note, setNote] = useState("");
   const call = pool.label + ", round " + games[0].round + ". " + games.map(game =>
     "Court " + game.court + ". " + game.sideA.join(" and ") + " versus " + game.sideB.join(" and ") + "."
+      + (game.byes?.length ? " " + game.byes.join(" and ") + (game.byes.length === 1 ? " sits out." : " sit out.") : "")
   ).join(" ");
   function speak() {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) { setNote(call); return; }
@@ -209,6 +210,7 @@ function GameEditor({ game, pool, access, onCancel }: { game: PoolGame; pool: Po
 
   return <form onSubmit={e => { e.preventDefault(); void save(); }} style={{ marginTop: ".55rem" }}>
     <div style={split}><strong>Round {game.round} · Court {game.court}</strong>{onCancel && !uncertain && <button style={button} type="button" disabled={saving} onClick={onCancel}>Cancel</button>}</div>
+    {game.byes?.length ? <div style={subtle}>Sitting out · {game.byes.join(" and ")}</div> : null}
     {[game.sideA, game.sideB].map((team, i) => <label key={i} style={{ ...split, flexWrap: "nowrap", marginTop: ".45rem", fontWeight: 650 }}>
       <span>{side(team)}</span>
       <input aria-label={"Round " + game.round + " Court " + game.court + " side " + (i ? "B" : "A") + " score"}
@@ -227,6 +229,7 @@ function MatchLine({ game, children }: { game: PoolGame; children?: ReactNode })
     <div style={{ flex: "1 1 11rem", minWidth: 0 }}>
       <small style={{ display: "block", color: "#475569", fontWeight: 650 }}>Round {game.round} · Court {game.court}</small>
       {side(game.sideA)} <span style={{ color: "#64748b" }}>vs.</span> {side(game.sideB)}
+      {game.byes?.length ? <small style={{ display: "block" }}>Sitting out · {game.byes.join(" and ")}</small> : null}
     </div>
     {saved(game) && <strong style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{game.scoreA}–{game.scoreB}</strong>}
     {children}

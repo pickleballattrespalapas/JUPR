@@ -4,17 +4,26 @@ Start in **Admin → Round-Robin Generator → Event format → World Cup**. Thi
 
 ## Choose a draw
 
-Use a full roster of 8, 12, 16, 20, 24, 28, 32 or 40. Book one court per four players. Use exact opening pools of four or eight. Everyone partners with each other player in that pool once and faces each twice. Four players need three rounds on one court. Eight need seven rounds on two courts.
+Use a full roster of 8, 10, 12, 16, 20, 24, 28, 32 or 40. Book one court for an opening pool of four or five and two courts for a pool of eight. Everyone partners with each other player in their opening pool once and faces each twice. Four players need three rounds, five need five rounds and eight need seven rounds. Only a roster of 10 uses opening pools of five.
 
 | Players | Opening draw | Recommended championship | Other final pools | Games each |
 | --- | --- | --- | --- | --- |
+| 10 | 2 groups of 5 | Top 2 from each and the best third-place player | 1 group of 5 | 8 |
+| 10 | 2 groups of 5 | Top 2 from each | 1 group of 6 | 7 for finalists, 10 for the others |
 | 12 | 3 groups of 4 | 3 winners and the best runner-up | 2 groups of 4 | 6 |
 | 16 | 4 groups of 4 | 4 winners | Separate groups for second, third and fourth | 6 |
 | 16 | 2 groups of 8 | Top 2 from each | 3 groups of 4 | 10 |
 | 16 | 2 groups of 8 | Top 4 from each | 1 group of 8 | 14 |
 | 24 | 6 groups of 4 | 6 winners and the best 2 runners-up | 2 groups of 8 | 10 |
 
-The table shows sample configurations. The championship must fit every opening winner and leave at least one placement pool. For example, 36 players would produce nine winners in groups of four and would leave a partial opening pool in groups of eight. PCS excludes that count. All placement groups use a common size. If the championship and placement sizes differ, groups of four finish four rounds earlier.
+The table shows sample configurations. The championship must fit every opening winner and leave at least one placement pool. For example, 36 players would produce nine winners in groups of four and would leave a partial opening pool in groups of eight. PCS excludes that count. All placement groups use a common size. A group of four finishes four rounds earlier than a group of eight.
+
+### Ten players on two courts
+
+Each player plays four games and sits out once in opening play. The scorecard and matchup announcement identify who sits out. Choose the championship size at setup or change it on the standings page after opening play.
+
+- **Final five** is the default. Each court runs five more rounds. Players have four games and one bye in the championship or the group for places 6–10.
+- **Final four** takes the top two from each pool. The championship runs three rounds on Court 1. The other six play for places 5–10 over nine rounds on Court 2. Each of the six plays six games, partners with everyone once and one person twice, and sits out three times without consecutive byes. Allow time for the last six rounds on Court 2 before closing the event.
 
 For **Snake seeding**, list players from strongest to weakest. PCS deals seeds across the pools, then back in reverse order. For **Manual pool order**, list all of Pool A first, then Pool B and so on. Preview the pools, adjust the order and confirm attendance before starting. A started World Cup uses a fixed roster, dedicated courts and a score for every game. Late arrivals, substitutions, skipped games and Round-Robin Hub scheduling are outside this format.
 

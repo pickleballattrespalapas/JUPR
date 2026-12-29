@@ -82,6 +82,7 @@ async function delegate(page, pool, context, output) {
   await manager.reload();
   await manager.getByRole("button", {name:"Announce matchups"}).click();
   await manager.getByText(/Court 1\..*versus/).waitFor();
+  if (pool.games[0].byes?.length) await manager.getByText(/versus.*sits out\./).waitFor();
   assert.equal(await manager.getByText("Pool B", {exact:true}).count(),0);
   assert.equal(await manager.getByRole("button", {name:"Assign pool manager"}).count(),0);
   assert.equal(await manager.getByRole("link", {name:"Standings",exact:true}).count(),0);
@@ -108,7 +109,7 @@ async function delegate(page, pool, context, output) {
       ctx.on("page", page => page.on("pageerror", error => errors.push(error.message)));
       return ctx;
     }
-    for (const [count, size, staff, manual] of [[12, 4, false, false], [16, 8, true, true], [16, 4, true, false]]) {
+    for (const [count, size, staff, manual] of [[10, 5, true, false], [10, 5, true, true], [12, 4, false, false], [16, 8, true, true], [16, 4, true, false]]) {
       const ctx = await context();
       if (staff) {
         await ctx.addCookies([{ name: "jupr_admin_workspace_v1", value: encodeURIComponent(JSON.stringify({ clubId: "club", clubSlug: "test" })), url: webOrigin }]);
@@ -132,6 +133,13 @@ async function delegate(page, pool, context, output) {
       await page.getByLabel("Session title", { exact: true }).fill(title);
       await page.getByRole("combobox", { name: /^Number of players/ }).selectOption(String(count));
       if (staff) await page.getByRole("combobox", { name: /^Opening pools/ }).selectOption(String(size));
+      if (count === 10) {
+        const championship = page.getByRole("combobox", { name: /^Championship pool/ });
+        assert.equal(await championship.inputValue(), "5");
+        await championship.selectOption("4");
+        await page.getByText(/7 games for finalists, 10 for everyone else/).waitFor();
+        if (!manual) await championship.selectOption("5");
+      }
       await page.getByRole("textbox", { name: /^Players \(/ }).fill(Array.from({length:count}, (_,i) => "Player " + (i+1)).join("\n"));
       const preview = (await clickRequest(page, "Preview matchups", "/preview")).preview;
       assert.equal(preview.worldCup.openingPools.length, count / size);
@@ -143,7 +151,7 @@ async function delegate(page, pool, context, output) {
       let finalStarted = false;
       let manager;
       for (const phase of ["pool","final"]) {
-        const number = phase === "pool" ? size-1 : size+2;
+        const number = preview.rounds.length;
         const pools = session.world_cup.pools;
         const board = page.getByRole("region", {name: "World Cup standings", exact: true});
         const cards = page.getByRole("region", {name:"World Cup pools", exact:true});
@@ -154,9 +162,9 @@ async function delegate(page, pool, context, output) {
         assert.equal(await cards.getByRole("button",{name:"Announce matchups"}).count(),pools.length);
         if (phase === "pool") {
           await cards.screenshot({path:path.join(output, count+"-"+size+"-pools.png")});
-          if (staff && size === 4) manager = await delegate(page, pools[0], context, output);
+          if (staff && (size === 4 || (size === 5 && !manual))) manager = await delegate(page, pools[0], context, output);
         } else if (manager) {
-          await manager.getByRole("button", {name:"Refresh",exact:true}).click();
+          await manager.reload(); // Auto-refresh may already have retired the link.
           await manager.getByText(/link is no longer active/).waitFor();
           await manager.context().close();
           manager = null;
@@ -164,7 +172,10 @@ async function delegate(page, pool, context, output) {
         for (const pool of pools) {
           const active = manager && pool.key === "pool-1" ? manager : page;
           for (const game of pool.games) {
-            const n = (phase === "pool" ? 0 : size-1) + game.round;
+            const n = (phase === "pool" ? 0 : number) + game.round;
+            if (game.byes?.length) {
+              await active.getByRole("region", {name:pool.label, exact:true}).locator("form").getByText("Sitting out · " + game.byes.join(" and ")).waitFor();
+            }
             const i = game.court-1;
             await scoreGame(active, pool, game, staff ? (n+i)%10 : n < 4 && i < 2 ? n : n+i);
           }
@@ -173,7 +184,7 @@ async function delegate(page, pool, context, output) {
             const draft = cards.getByLabel("Round 1 Court 2 side A score", {exact:true});
             await draft.fill("11");
             await cards.getByRole("region",{name:pool.label, exact:true}).getByText("Pool complete").waitFor();
-            await cards.getByRole("region",{name:"Pool B",exact:true}).getByText("0 of 3 scored").waitFor();
+            await cards.getByRole("region",{name:"Pool B",exact:true}).getByText("0 of " + pools[1].games.length + " scored").waitFor();
             assert.equal(await draft.inputValue(), "11");
             await cards.screenshot({path:path.join(output,"one-pool-complete.png")});
           }
@@ -193,6 +204,14 @@ async function delegate(page, pool, context, output) {
           session = (await clickRequest(page,"Confirm tie order","/advance")).session;
         }
         if (!finalStarted) {
+          if (count === 10) {
+            const field = board.getByRole("combobox", { name: /^Championship pool/ });
+            assert.equal(await field.inputValue(), manual ? "4" : "5");
+            await field.selectOption(manual ? "5" : "4");
+            session = (await clickRequest(page, "Update proposed pools", "/advance")).session;
+            assert.deepEqual(session.world_cup.finalSizes, manual ? [5,5] : [4,6]);
+            assert.deepEqual(session.world_cup.projected[0].rows.map(r => r.place), manual ? [1,1,2,2,3] : [1,1,2,2]);
+          }
           if (!staff) {
             assert.equal(await board.getByRole("button", {name: "Advance manually"}).count(), 0);
             for (const size of [8,4]) {
@@ -242,6 +261,10 @@ async function delegate(page, pool, context, output) {
         } else {
           session = (await clickRequest(page, "Finish World Cup", "/advance")).session;
           assert.equal(session.status,"completed");
+          if (count === 10) {
+            assert.equal(session.total_rounds, manual ? 10 : 14);
+            assert.deepEqual(session.standings.map(r => r.matches), manual ? Array(10).fill(4) : [3,3,3,3,6,6,6,6,6,6]);
+          }
           assert.equal(session.world_cup.champion, session.standings[0].name);
           await board.getByText("World Cup champion · " + session.standings[0].name).waitFor();
           assert.equal(await page.getByRole("button", {name:"Keep playing", exact:true}).count(),0);

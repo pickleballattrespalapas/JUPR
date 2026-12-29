@@ -2738,7 +2738,8 @@ def schedule_export_rows(event: dict[str, Any]) -> list[dict[str, Any]]:
                 "score_a": "",
                 "score_b": "",
                 "side_b": side_b,
-                "byes": byes,
+                "byes": ", ".join(participants[pid]["name"] for pid in match.get("byeParticipantIds", []))
+                if is_world_cup(event) else byes,
                 "status": str(round_row.get("status") or "preview"),
             })
         if not _round_matches(round_row):

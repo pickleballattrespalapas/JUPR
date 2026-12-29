@@ -35,17 +35,17 @@ def require_unique_match_ids(scores: list[ScoreInput]) -> list[ScoreInput]:
 
 class WorldCupSetup(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    pool_size: Literal[4, 8]
-    championship_size: Literal[4, 8]
-    placement_size: Literal[4, 8] = 4
+    pool_size: Literal[4, 5, 8]
+    championship_size: Literal[4, 5, 8]
+    placement_size: Literal[4, 5, 6, 8] | None = None
     draw: Literal["snake", "manual"] = "snake"
 
 
 class ReviewPools(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["review"]
-    championship_size: Literal[4, 8]
-    placement_size: Literal[4, 8]
+    championship_size: Literal[4, 5, 8]
+    placement_size: Literal[4, 5, 6, 8]
 
 
 class ResolveTies(BaseModel):

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from itertools import accumulate, groupby
 from typing import Any
 
+from jupr_app.domain.moneyball_rotation import moneyball_doubles_schedule
 from jupr_app.domain.perfect_round_robin import perfect_doubles_schedule
 
 Row = dict[str, Any]
@@ -19,6 +20,10 @@ def is_world_cup(event: Row) -> bool:
 
 
 def _sizes(count: int, groups: int, championship: int, placement: int) -> list[int]:
+    if count == 10:
+        if (championship, placement) not in {(5, 5), (4, 6)}:
+            raise ValueError("For 10 players, choose a final five and five, or a final four and six.")
+        return [championship, placement]
     if championship not in (4, 8) or not groups <= championship < count:
         raise ValueError("Choose a championship of four or eight with a place for every pool winner and at least one placement pool.")
     if placement not in (4, 8) or (count - championship) % placement:
@@ -27,27 +32,34 @@ def _sizes(count: int, groups: int, championship: int, placement: int) -> list[i
 
 
 def _rounds(pools: list[Row], stage: str, offset: int = 0) -> list[Row]:
-    schedules = [perfect_doubles_schedule(pool["ids"]) for pool in pools]
+    # Reuse only the balanced nine-game rotation for places 5–10.
+    schedules = [moneyball_doubles_schedule(pool["ids"], 9) if len(pool["ids"]) == 6
+                 else perfect_doubles_schedule(pool["ids"]) for pool in pools]
     rounds = []
     for index in range(max(map(len, schedules))):
         number = offset + index + 1
         matches = []
+        byes = []
         court = 0
         for pool, rotation in zip(pools, schedules):
             if index >= len(rotation):
                 court += len(pool["ids"]) // 4  # Reserve its court numbers for the entire stage.
                 continue
+            playing = {pid for a, b in rotation[index] for pid in a + b}
+            resting = [pid for pid in pool["ids"] if pid not in playing]
+            byes.extend(resting)
             for a, b in rotation[index]:
                 court += 1
                 matches.append({
                     "id": f"wc-r{number}-c{court}", "round": number, "court": court,
                     "courtLabel": f"{pool['label']} · Court {court}", "playFormat": "doubles",
                     "sideA": a, "sideB": b, "scoreA": None, "scoreB": None, "status": "scheduled",
+                    **({"byeParticipantIds": resting} if resting else {}),
                 })
         label = "Pool play" if stage == "pool" else "Finals"
         rounds.append({
             "number": number, "label": f"{label} · Round {index + 1}", "stage": stage,
-            "matches": matches, "status": "preview", "warnings": [], "byeParticipantIds": [],
+            "matches": matches, "status": "preview", "warnings": [], "byeParticipantIds": byes,
             "formatCounts": {"doubles": len(matches), "singles": 0},
         })
     return rounds
@@ -58,9 +70,9 @@ def setup_world_cup(event: Row, settings: Row) -> None:
         raise ValueError("World Cup requires a scored doubles round robin.")
     ids = [p["id"] for p in event["participants"]]
     count = len(ids)
-    size = settings.get("pool_size", 4)
-    if size not in (4, 8) or count % size or not 2 <= count // size <= 8:
-        raise ValueError("World Cup requires two to eight full opening pools of four or eight players.")
+    size = settings.get("pool_size", 5 if count == 10 else 4)
+    if size not in ((5,) if count == 10 else (4, 8)) or count % size or not 2 <= count // size <= 8:
+        raise ValueError("Use full pools of four or eight, or two pools of five for 10 players.")
     groups = count // size
     if event["courtCount"] not in (0, count // 4):
         raise ValueError(f"World Cup requires {count // 4} courts for this roster.")
@@ -72,11 +84,15 @@ def setup_world_cup(event: Row, settings: Row) -> None:
         band, column = divmod(index, groups)
         group = index // size if draw == "manual" else (groups - 1 - column if band % 2 else column)
         pools[group]["ids"].append(pid)
-    sizes = _sizes(count, groups, settings.get("championship_size", 4 if groups <= 4 else 8),
-                   settings.get("placement_size", 4))
+    championship = settings.get("championship_size", 5 if count == 10 else (4 if groups <= 4 else 8))
+    placement = settings.get("placement_size")
+    if placement is None:
+        placement = 10 - championship if count == 10 else 4
+    sizes = _sizes(count, groups, championship, placement)
+    rounds = _rounds(pools, "pool")
     event.update(
         worldCup={"poolSize": size, "draw": draw, "openingPools": pools, "finalSizes": sizes, "decisions": {}},
-        rounds=_rounds(pools, "pool"), totalRounds=size - 1, courtCount=count // 4, standingsSort="wins",
+        rounds=rounds, totalRounds=len(rounds), courtCount=count // 4, standingsSort="wins",
     )
 
 
@@ -182,6 +198,7 @@ def pool_schedule(event: Row, key: str) -> Row:
         "games": [
             {"id": m["id"], "round": number, "court": m["court"],
              "sideA": [names[pid] for pid in m["sideA"]], "sideB": [names[pid] for pid in m["sideB"]],
+             **({"byes": [names[pid] for pid in m["byeParticipantIds"]]} if m.get("byeParticipantIds") else {}),
              "scoreA": m["scoreA"], "scoreB": m["scoreB"], "version": m.get("scoreVersion", 0)}
             for number, m in _games(event, key)
         ],
