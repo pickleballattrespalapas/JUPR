@@ -391,7 +391,7 @@ def test_repository_migration_inventory_and_reviewed_profile_are_deterministic()
         ROOT / "supabase/migrations",
     )
 
-    assert len(versions) == 194
+    assert len(versions) == 196
     assert "20261111223919" in versions
     assert "complete_matching_partner_reservations" in contract["required_ledger_names"]
     assert {"20261109011000", "20261109011100"}.issubset(versions)
@@ -426,7 +426,7 @@ def test_repository_migration_inventory_and_reviewed_profile_are_deterministic()
     assert "tournament_gender_eligibility_reviews" in contract["required_ledger_names"]
     assert {"complete_registration_cancellation", "registration_cancellation_audit_policies"}.issubset(contract["required_ledger_names"])
     assert "20260909203736" in versions
-    assert versions[-58:] == (
+    assert versions[-60:] == (
         "20261030010000",
         "20261030183226",
         "20261030224214",
@@ -485,13 +485,15 @@ def test_repository_migration_inventory_and_reviewed_profile_are_deterministic()
         "20261126120000",
         "20261204152459",
         "20261222215856",
+        "20270101040506",
+        "20270101045105",
     )
-    assert len(names) == 194
+    assert len(names) == 196
     assert all("XX" not in version for version in versions)
-    assert len(contract["required_ledger_names"]) == 181
+    assert len(contract["required_ledger_names"]) == 183
     assert "partner_email_invitations" in contract["required_ledger_names"]
-    assert len(contract["deployment_order"]) == 181
-    assert contract["deployment_order"][-28:] == (
+    assert len(contract["deployment_order"]) == 183
+    assert contract["deployment_order"][-30:] == (
         "event_season_deleted_draft_cleanup", "interclub_player_identity_availability", "weekly_recap_builder",
         "badge_conflicts_are_not_serialization_failures", "unrated_match_activity",
         "round_robin_hub_atomic_operations", "play_generator_operation_surface", "round_robin_hub_participant_identities",
@@ -514,6 +516,8 @@ def test_repository_migration_inventory_and_reviewed_profile_are_deterministic()
         "managed_interclub_club_entries",
         "admin_manage_public_round_robins",
         "tournament_scoped_player_resolution",
+        "preserve_director_team_podium",
+        "reviewed_team_closeout",
     )
     assert {"interclub_season_trophies", "event_season_history"}.issubset(contract["required_ledger_names"])
     assert set(contract["deployment_order"]) == set(
@@ -1001,7 +1005,7 @@ def test_preflight_accepts_only_matching_protected_project_and_config() -> None:
     )
 
     assert errors == []
-    assert migrations[-1] == "20261222215856"
+    assert migrations[-1] == "20270101045105"
 
     wrong_project_errors, _ = verifier.preflight_errors(
         _production_env(
@@ -1729,7 +1733,7 @@ def test_production_workflow_is_exact_candidate_and_never_creates_or_retargets_a
     assert "PRODUCTION_SOURCE_BRANCH: rollback-feb8" in workflow
     assert "ref: rollback-feb8" in workflow
     assert "github.event.repository.default_branch" not in workflow
-    assert 'EXPECTED_MIGRATION_HEAD: "20261222221756"' in workflow
+    assert 'EXPECTED_MIGRATION_HEAD: "20270101052952"' in workflow
     assert 'if [ "$GITHUB_REF" != "refs/heads/$PRODUCTION_SOURCE_BRANCH" ]; then' in workflow
     assert '"$HEAD_SHA" != "$GITHUB_SHA"' in workflow
     assert '"$HEAD_SHA" != "$PRODUCTION_SHA"' in workflow
