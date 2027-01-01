@@ -27,6 +27,7 @@ from jupr_app.services.admin_tournament_team_competition_service import (
     create_four_player_team,
     is_admin_team_tournament_enabled,
 )
+from jupr_app.services.public_team_match_details import public_team_scorecards
 from jupr_app.services.staging_write_guard import staging_write_wave_allows
 from jupr_app.services.production_tournament_guard import require_production_tournament_writes
 
@@ -310,6 +311,19 @@ def build_public_team_tournament_results(
             or str(row.get("team_b_id")) in active_ids
         )
     ]
+    cards = public_team_scorecards(
+        supabase, club_id=club_id, tournament_id=tournament_id, draw_id=draw_id,
+        teams=teams, members=members, matchups=matchups,
+    )
+    fields = (
+        "id", "stage", "round_number", "slot_number", "playoff_game_code",
+        "team_a_id", "team_b_id", "team_a_source", "team_b_source", "status",
+        "team_a_game_wins", "team_b_game_wins", "winner_team_id", "loser_team_id",
+    )
+    public_matches = [
+        {**{field: row.get(field) for field in fields}, "games": cards.get(row["id"], [])}
+        for row in sorted(matchups, key=lambda m: (m.get("round_number") or 0, m.get("slot_number") or 0))
+    ]
     standings = build_team_standings(teams, matchups)
     podium = [
         {
@@ -359,25 +373,8 @@ def build_public_team_tournament_results(
             for team in teams
         ],
         "standings": standings,
-        "bracket": [
-            {
-                "id": row.get("id"),
-                "round_number": row.get("round_number"),
-                "slot_number": row.get("slot_number"),
-                "playoff_game_code": row.get("playoff_game_code"),
-                "team_a_id": row.get("team_a_id"),
-                "team_b_id": row.get("team_b_id"),
-                "team_a_source": row.get("team_a_source"),
-                "team_b_source": row.get("team_b_source"),
-                "status": row.get("status"),
-                "team_a_game_wins": row.get("team_a_game_wins"),
-                "team_b_game_wins": row.get("team_b_game_wins"),
-                "winner_team_id": row.get("winner_team_id"),
-                "loser_team_id": row.get("loser_team_id"),
-            }
-            for row in matchups
-            if str(row.get("stage") or "").upper() == "PLAYOFF"
-        ],
+        "round_robin": [row for row in public_matches if row["stage"] == "ROUND_ROBIN"],
+        "bracket": [row for row in public_matches if row["stage"] == "PLAYOFF"],
         "podium": sorted(podium, key=lambda row: int(row.get("placement") or 99)),
     }
 

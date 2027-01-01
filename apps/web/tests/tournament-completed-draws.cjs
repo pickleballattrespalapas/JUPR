@@ -6,24 +6,74 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const ts = require("typescript");
 
 const pagePath = path.resolve(__dirname, "../app/clubs/[clubSlug]/tournament-results/page.tsx");
-const compiled = ts.transpileModule(fs.readFileSync(pagePath, "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true }
-}).outputText;
+function loadPage(pagePath) {
+  const compiled = ts.transpileModule(fs.readFileSync(pagePath, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true }
+  }).outputText;
+  const loaded = { exports: {} };
+  new Function("require", "module", "exports", compiled)((name) => {
+    if (name.endsWith(".module.css")) return { __esModule: true, default: new Proxy({}, { get: (_, key) => key }) };
+    if (name === "@/components/ClubDisplay") return { Display: ({ children }) => children };
+    if (name === "@/components/PublicClubLink") return { __esModule: true, default: ({ prefetch, scroll, ...props }) => React.createElement("a", props) };
+    if (name === "@/components/PublicTournamentSponsors" || name === "@/components/PublicTournamentNav") return { __esModule: true, default: () => null };
+    if (name === "@/lib/clubSiteServer") return { getPublicSiteShell: async () => ({ document: { page_visibility: { matches: matchVisibility } } }) };
+    if (name === "@/lib/tournamentTeamCompetitionApi") return { getPublicTeamTournamentResults: async () => ({ data: teamResults }) };
+    if (name === "@/lib/tournamentResultsApi") return { getPublicTournamentResults: async () => ({ data: mockData(), error: null }) };
+    return require(name);
+  }, loaded, loaded.exports);
+
+  return loaded;
+}
+
 let draws, team_draws;
 const mockData = () => ({
   club: { id: "test", slug: "test-club", name: "Test club" },
   tournament: { id: "test-tournament", name: "Summer Classic", status: "ACTIVE", settings: {} },
   draws, team_draws
 });
-const loaded = { exports: {} };
-new Function("require", "module", "exports", compiled)((name) => {
-  if (name.endsWith(".module.css")) return { __esModule: true, default: new Proxy({}, { get: (_, key) => key }) };
-  if (name === "@/components/ClubDisplay") return { Display: ({ children }) => children };
-  if (name === "@/components/PublicClubLink") return { __esModule: true, default: ({ prefetch, scroll, ...props }) => React.createElement("a", props) };
-  if (name === "@/components/PublicTournamentSponsors" || name === "@/components/PublicTournamentNav") return { __esModule: true, default: () => null };
-  if (name === "@/lib/tournamentResultsApi") return { getPublicTournamentResults: async () => ({ data: mockData(), error: null }) };
-  return require(name);
-}, loaded, loaded.exports);
+let teamResults, matchVisibility;
+const loaded = loadPage(pagePath);
+const detail = loadPage(path.resolve(__dirname, "../app/clubs/[clubSlug]/tournament-team-results/[tournamentId]/[drawId]/page.tsx"));
+
+async function checkTeamMatchups() {
+  const pair = (n) => [n, n + 1].map(player_id => ({ player_id, name: "Player " + player_id }));
+  const doubles = (game_code, score_a, score_b) => ({ game_code, score_a, score_b, match_format: "DOUBLES" });
+  const final = {
+    id: "decider", stage: "PLAYOFF", playoff_game_code: "FINAL", status: "FINAL", team_a_id: "a", team_b_id: "b",
+    team_a_game_wins: 3, team_b_game_wins: 2, winner_team_id: "a",
+    games: [
+      { ...doubles("WOMENS", 11, 0), match_id: 55, players_a: pair(1), players_b: pair(3) },
+      doubles("MENS", 5, 11), doubles("MIXED_1", 8, 11), doubles("MIXED_2", 11, 4),
+      { game_code: "TIEBREAK", match_format: "SINGLES_RELAY", score_a: 23, score_b: 21 }
+    ]
+  };
+  teamResults = {
+    tournament: { id: "cup", name: "Team Cup" }, draw: { name: "Open" }, standings: [],
+    podium: [{ team_id: "b", team_name: "South", placement: 1 }],
+    teams: [{ id: "a", name: "North", members: [] }, { id: "b", name: "South", members: [] }],
+    bracket: [{ ...final, id: "qualifier", playoff_game_code: "QUALIFIER", games: [] }, final],
+    round_robin: [{ ...final, id: "round", playoff_game_code: null, stage: "ROUND_ROBIN", round_number: 1, slot_number: 1,
+      team_a_game_wins: 4, team_b_game_wins: 0, games: [doubles("WOMENS", 11, 4)] }]
+  };
+  const renderDetail = async () => renderToStaticMarkup(await detail.exports.default({ params: { clubSlug: "test-club" } }));
+  const html = await renderDetail();
+  assert.equal((html.match(/<details /g) || []).length, 2);
+  assert.equal((html.match(/<summary /g) || []).length, 2);
+  for (const label of ["Round-robin matches", "Round 1 · Match 1", "Final qualifier", "View 5 games",
+    "Women’s doubles", "Men’s doubles", "Mixed doubles 1", "Mixed doubles 2", "Dream Breaker · Singles relay",
+    "Pairings unavailable", "Player 4", "North 35 · South 26", "director awarded", "Individual game scores unavailable"]) {
+    assert.ok(html.includes(label), label);
+  }
+  assert.match(html, /class="winningScore">23</);
+  assert.match(html, /class="score">0</);
+  assert.deepEqual(hrefs(html).filter(h => h.includes("/matches/")), ["/clubs/test-club/matches/55"]);
+  assert.ok(hrefs(html).includes("/clubs/test-club/players/4"));
+  matchVisibility = "private";
+  assert.doesNotMatch(await renderDetail(), /Game details/);
+  delete teamResults.round_robin;
+  delete final.games;
+  assert.doesNotMatch(await renderDetail(), /<details |Round-robin matches/);
+}
 
 function draw(key, name, state) {
   return {
@@ -128,5 +178,6 @@ function hrefs(html) {
   assert.match(liveTeam, /View standings and bracket/);
   assert.doesNotMatch(liveTeam, /Award 3-1|No results yet/);
   assert.doesNotMatch(await render({ tab: "completed" }), /team-5/);
+  await checkTeamMatchups();
   console.log("Completed draw navigation, podium cards, tied medals, deep links, archive context, and empty states passed.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
