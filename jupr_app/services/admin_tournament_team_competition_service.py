@@ -191,6 +191,41 @@ def _display_name(row: dict[str, Any]) -> str:
     )
 
 
+def _director_awards(
+    draw: dict[str, Any],
+    eligible_teams: list[dict[str, Any]],
+    podium: list[dict[str, Any]],
+) -> list[dict[str, Any]] | None:
+    """Use only a complete, server-recorded ruling for this draw."""
+    rows = [row for row in podium if row.get("draw_id") == draw.get("id")]
+    if not any(row.get("source") == "DIRECTOR_AWARD" for row in rows):
+        return None
+    team_ids = {
+        team["id"]
+        for team in eligible_teams
+        if team.get("id")
+        and team.get("draw_id") == draw.get("id")
+        and team.get("tournament_id") == draw.get("tournament_id")
+        and team.get("event_option_id") == draw.get("event_option_id")
+    }
+    if (
+        len(rows) != 3
+        or {row.get("placement") for row in rows} != {1, 2, 3}
+        or len({row.get("team_id") for row in rows}) != 3
+        or any(
+            row.get("source") != "DIRECTOR_AWARD"
+            or row.get("tournament_id") != draw.get("tournament_id")
+            or row.get("team_id") not in team_ids
+            for row in rows
+        )
+    ):
+        raise ValueError("Invalid director medal assignments.")
+    return [
+        {"placement": row["placement"], "team_id": row["team_id"]}
+        for row in sorted(rows, key=lambda row: row["placement"])
+    ]
+
+
 def get_admin_team_tournament_snapshot(
     supabase: Any,
     *,
@@ -212,6 +247,7 @@ def get_admin_team_tournament_snapshot(
         raise ValueError("tournament not found")
     tables: dict[str, list[dict[str, Any]]] = {}
     warnings: list[str] = []
+    podium_available = True
     for table in TEAM_TABLES:
         try:
             tables[table] = _rows(
@@ -220,6 +256,8 @@ def get_admin_team_tournament_snapshot(
                 filters=(("tournament_id", str(tournament_id)),),
             )
         except Exception as exc:  # noqa: BLE001 - report optional migration/table gaps
+            if table == "tournament_four_player_podium":
+                podium_available = False
             tables[table] = []
             warnings.append(f"{table} unavailable: {exc.__class__.__name__}")
     try:
@@ -283,8 +321,11 @@ def get_admin_team_tournament_snapshot(
             ),
             {},
         )
+        if not podium_available:
+            calculated_podium_by_draw[draw_id] = None
+            continue
         try:
-            calculated_podium_by_draw[draw_id] = calculate_team_podium(
+            calculated = calculate_team_podium(
                 playoff_format=str(event.get("team_playoff_format") or "NONE"),
                 standings=standings,
                 playoff_matchups=[
@@ -295,6 +336,14 @@ def get_admin_team_tournament_snapshot(
             )
         except ValueError:
             calculated_podium_by_draw[draw_id] = None
+            continue
+        try:
+            calculated_podium_by_draw[draw_id] = _director_awards(
+                draw, draw_teams, tables["tournament_four_player_podium"]
+            ) or calculated
+        except ValueError:
+            calculated_podium_by_draw[draw_id] = None
+            warnings.append(f"Check director medal assignments for draw {draw_id}.")
 
     canonical_by_game: dict[str, list[dict[str, Any]]] = {}
     for match in canonical_matches:

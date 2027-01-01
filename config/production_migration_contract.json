@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "profile": "next-fastapi-tournament-acceptance-2026-08-25",
-  "repository_migration_content_sha256": "39098834c818e287ae24e277fb28b24838f2ad57cd05930d1d244235816599fa",
+  "repository_migration_content_sha256": "baf7ec00cc0be8eeb1062bfcab2ff7497f1dfaf513c89b731cabaa7aa68ef5d0",
   "allow_additional_ledger_names": false,
   "required_ledger_names": [
     "add_admin_activity_log",
@@ -96,6 +96,7 @@
     "player_activity_leaderboard_visibility",
     "player_game_activity_only",
     "player_public_aliases",
+    "preserve_director_team_podium",
     "program_badge_expansion",
     "program_badge_reconciliation_actor",
     "program_badge_round_robin_state",
