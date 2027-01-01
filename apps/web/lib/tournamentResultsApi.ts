@@ -116,6 +116,13 @@ export type PublicTournamentResults = {
   club: { id: string; slug: string; name: string };
   tournament: PublicTournamentResultsChoice;
   draws: PublicTournamentDrawResult[];
+  team_draws?: Array<{
+    id: string;
+    name: string;
+    event_family_label: string;
+    state: "COMPLETE" | "LIVE";
+    podium: PublicTournamentDrawResult["podium"];
+  }>;
 };
 
 export type TournamentResultsApiResult<T> = {

@@ -70,6 +70,17 @@ function link(html, testId) {
 }
 
 (async () => {
+  fixture(1, 0, 1);
+  matches[0].team_results = { tournament_id: "winter cup", draw_id: "team-5" };
+  matches[0].league = "Tournament · Winter Cup · Mixed 5.0";
+  for (const view of ["all", "recent"]) {
+    const row = await render({ history: view });
+    assert.ok(row.includes('href="/clubs/tres-palapas/tournament-team-results/winter%20cup/team-5"'));
+    assert.ok(row.includes("Tournament · Winter Cup · Mixed 5.0"));
+  }
+  settings = {page_visibility: {tournaments: "private"}};
+  assert.doesNotMatch(await render(), /tournament-team-results/);
+  settings = {};
   fixture(41, 0, 41);
   let html = await render();
   assert.match(html, /Full history \(41\)/);

@@ -622,7 +622,13 @@ export default async function PlayerProfilePage(props: PlayerProfilePageProps) {
                     </td>
                     {show("ratings") && show("rating_changes") && <td className={styles.context} data-label="JUPR">{match.rating_scope === "unrated" ? "Not rated" :
                       <>{ratingLabel(match.player_rating_before_jupr)} → {ratingLabel(match.player_rating_after_jupr)} ({signedRating(match.player_rating_delta_jupr)})</>}</td>}
-                    <td className={styles.context}>{match.league ?? "—"}</td>
+                    <td className={styles.context}>
+                      {match.team_results && pages?.tournaments !== "private" ? (
+                        <Link prefetch={false} href={`/clubs/${clubSlug}/tournament-team-results/${encodeURIComponent(match.team_results.tournament_id)}/${encodeURIComponent(match.team_results.draw_id)}`}>
+                          {match.league || "Team tournament"}
+                        </Link>
+                      ) : match.league ?? "—"}
+                    </td>
                   </tr>;
                 })}</tbody>
               </table>

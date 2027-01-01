@@ -165,6 +165,7 @@ export type PublicRatingSnapshotEntry = {
 };
 
 export type PublicMatch = {
+  team_results?: { tournament_id: string; draw_id: string };
   id?: string | number | null;
   club_id?: string | null;
   date?: string | null;

@@ -61,6 +61,7 @@ export type TeamTournamentMatchup = {
   team_b_id?: string | null;
   status: string;
   version: number;
+  winner_team_id?: string | null;
   team_a_game_wins?: number | null;
   team_b_game_wins?: number | null;
 };
