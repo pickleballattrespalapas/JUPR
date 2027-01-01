@@ -365,6 +365,23 @@ def get_admin_team_tournament_snapshot(
             canonical_matches=canonical_by_game.get(tournament_game_id, []),
         )
 
+    for draw in draws:
+        if draw.get("draw_kind") != "TEAM_PARENT":
+            continue
+        draw_id = str(draw["id"])
+        if not calculated_podium_by_draw.get(draw_id):
+            continue
+        try:
+            review = _call_rpc(supabase, "admin_team_closeout_review", {
+                "p_club_id": str(club_id), "p_tournament_id": str(tournament_id),
+                "p_draw_id": draw_id,
+            })
+            if review.get("awards") == calculated_podium_by_draw[draw_id]:
+                draw["review_stamp"] = review["stamp"]
+                draw["review_verified"] = review.get("verified") is True
+        except Exception:
+            warnings.append(f"Check team rosters, completed matches and official links for {draw.get('name')}.")
+
     review_audit_by_selection: dict[str, list[dict[str, Any]]] = {}
     for audit in tables["tournament_team_audit_events"]:
         after = audit.get("after_json") if isinstance(audit.get("after_json"), dict) else {}
@@ -1497,13 +1514,12 @@ def replace_team_podium(
     actor_email: str,
     idempotency_key: str,
     podium: list[dict[str, Any]] | None = None,
+    review_stamp: str = "",
 ) -> dict[str, Any]:
     require_admin_team_tournament_runtime()
-    if publish:
+    if publish and (not review_stamp or not podium or not reason.strip()):
         raise PermissionError(
-            "TEAM_PODIUM_CANONICAL_REVIEW_UNAVAILABLE: publishing a four-player "
-            "team podium is disabled until explicit immutable review evidence, "
-            "exact awards, and tournament lifecycle closeout are integrated."
+            "TEAM_PODIUM_CANONICAL_REVIEW_UNAVAILABLE: review all placements and enter a review note."
         )
     snapshot = get_admin_team_tournament_snapshot(
         supabase, club_id=club_id, tournament_id=tournament_id
@@ -1517,6 +1533,20 @@ def replace_team_podium(
         (row for row in snapshot["draws"] if str(row.get("id") or "") == str(draw_id)),
         {},
     )
+    if str(snapshot["tournament"].get("status")).upper() != "ACTIVE":
+        raise ValueError("Only an active tournament can change its medals.")
+    if publish:
+        from jupr_app.services.admin_tournament_ops_service import require_admin_tournament_official_publish_runtime
+
+        require_admin_tournament_official_publish_runtime()
+        if draw.get("review_stamp") != review_stamp or podium != derived:
+            raise ValueError("STALE team review. Reload results and review again.")
+        matchups = {m["id"] for m in snapshot["matchups"] if m.get("draw_id") == draw_id}
+        for game in snapshot["games"]:
+            if game.get("matchup_id") in matchups and game.get("status") != "VOID":
+                required = "PUBLISHED" if game.get("counts_for_rating") else "NOT_RATED"
+                if snapshot["game_publish_state"].get(game["id"]) != required:
+                    raise ValueError("Reconcile official team games before publication.")
     was_public = str(draw.get("status") or "").lower() == "published"
     existing = [
         {"placement": row.get("placement"), "team_id": row.get("team_id")}
@@ -1533,20 +1563,19 @@ def replace_team_podium(
         entity_type="tournament_event_draw",
         entity_id=draw_id,
         expected_state=expected_draw_updated_at,
-        payload={"podium": derived, "publish": publish, "reason": reason},
+        payload={"podium": derived, "publish": publish, "reason": reason, "review": review_stamp},
         idempotency_key=idempotency_key,
     )
     return _call_rpc(
         supabase,
-        "admin_replace_tournament_team_podium_cas",
+        "admin_publish_reviewed_team_podium" if publish else "admin_replace_tournament_team_podium_cas",
         {
             "p_club_id": str(club_id),
             "p_tournament_id": str(tournament_id),
             "p_draw_id": str(draw_id),
             "p_expected_draw_updated_at": expected_draw_updated_at,
-            # The database derives and checks this again. Empty caller input is
-            # supported by the final hardening migration.
-            "p_podium": [],
+            "p_podium": derived,
+            **({"p_review_stamp": review_stamp} if publish else {}),
             "p_publish": bool(publish),
             "p_reason": reason,
             "p_operation_key": op["operation_key"],

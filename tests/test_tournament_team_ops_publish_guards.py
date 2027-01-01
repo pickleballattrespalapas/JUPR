@@ -507,3 +507,42 @@ def test_team_snapshot_uses_only_complete_eligible_director_awards():
     )
     assert snapshot["calculated_podium_by_draw"]["parent"] is None
     assert any("podium unavailable" in message for message in snapshot["warnings"])
+
+
+def test_explicit_team_review_requires_exact_official_games_and_stale_check(monkeypatch):
+    monkeypatch.setattr(team_service, "require_admin_team_tournament_runtime", lambda: None)
+    from jupr_app.services import admin_tournament_ops_service as ops
+
+    monkeypatch.setattr(ops, "require_admin_tournament_official_publish_runtime", lambda: None)
+    medals = [{"placement": i, "team_id": str(i)} for i in (1, 2, 3)]
+    state = {
+        "tournament": {"status": "ACTIVE"},
+        "draws": [{"id": "parent", "status": "draft", "review_stamp": "current"}],
+        "calculated_podium_by_draw": {"parent": medals}, "podium": [],
+        "matchups": [{"id": "match", "draw_id": "parent"}],
+        "games": [{"id": "game", "matchup_id": "match", "counts_for_rating": True}],
+        "game_publish_state": {"game": "RECONCILE_REQUIRED"},
+    }
+    monkeypatch.setattr(team_service, "get_admin_team_tournament_snapshot", lambda *a, **kw: state)
+    calls = []
+    monkeypatch.setattr(team_service, "_call_rpc", lambda client, name, args: calls.append((name, args)))
+
+    def submit(stamp):
+        team_service.replace_team_podium(
+            None, club_id="club", tournament_id="tour", draw_id="parent",
+            expected_draw_updated_at="2026-12-31T00:00:00Z", publish=True,
+            reason="Reviewed results", actor_email="director@example.invalid",
+            idempotency_key="review-team-closeout", podium=medals, review_stamp=stamp,
+        )
+
+    with pytest.raises(ValueError, match="STALE"):
+        submit("old")
+    with pytest.raises(ValueError, match="Reconcile"):
+        submit("current")
+    assert not calls
+    state["game_publish_state"]["game"] = "PUBLISHED"
+    submit("current")
+    assert len(calls) == 1
+    assert calls[0][0] == "admin_publish_reviewed_team_podium"
+    assert calls[0][1]["p_podium"] == medals
+    assert calls[0][1]["p_review_stamp"] == "current"

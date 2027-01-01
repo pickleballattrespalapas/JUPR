@@ -1839,10 +1839,13 @@ export default function TeamTournamentAdminPanel({
           {tab === "podium" ? (
             <section className={styles.section} aria-labelledby="podium-heading">
               <div className={styles.card}>
-                <h2 id="podium-heading">Calculated podium</h2>
+                <h2 id="podium-heading">Review team medals</h2>
                 <p className={styles.hint}>
-                  Placements are derived from completed standings and playoffs;
-                  they cannot be entered by hand.
+                  Review the results and medal order for each division. Saved director awards take precedence.
+                  After publishing all divisions, open{" "}
+                  <Link href={tournamentRouteHref("/admin/tournaments/publish/closeout", routeContext)}>
+                    Tournament Closeout
+                  </Link>{" "}to complete the tournament.
                 </p>
                 <div className={styles.stack}>
                   {teamDraws.map((draw) => {
@@ -1852,6 +1855,9 @@ export default function TeamTournamentAdminPanel({
                       (row) => text(row, "draw_id") === draw.id
                     );
                     const reason = podiumReasons[draw.id] || "";
+                    const stamp = text(draw, "review_stamp");
+                    const verified = text(draw, "review_verified") === "true";
+                    const active = text(snapshot.tournament, "status").toUpperCase() === "ACTIVE";
                     return (
                       <article className={styles.subcard} key={draw.id}>
                         <h3>{draw.name}</h3>
@@ -1874,7 +1880,7 @@ export default function TeamTournamentAdminPanel({
                           </p>
                         ) : null}
                         <label className={styles.field}>
-                          Correction reason
+                          Review note or correction reason
                           <textarea
                             className={styles.textarea}
                             value={reason}
@@ -1884,7 +1890,7 @@ export default function TeamTournamentAdminPanel({
                                 [draw.id]: event.target.value
                               }))
                             }
-                            placeholder="Required when changing a published podium"
+                            placeholder="Required to publish or correct medals"
                           />
                         </label>
                         <div className={styles.actions}>
@@ -1894,7 +1900,7 @@ export default function TeamTournamentAdminPanel({
                             description="This stores the current calculated placements without making the draw public."
                             confirmLabel="Save draft"
                             confirmationText="SAVE TEAM PODIUM"
-                            disabled={busy || !calculated}
+                            disabled={busy || !active || !calculated}
                             busy={busy}
                             onConfirm={(confirmation) =>
                               mutate(
@@ -1913,12 +1919,27 @@ export default function TeamTournamentAdminPanel({
                               )
                             }
                           />
-                          <p className={styles.notice}>
-                            Team podium publication is unavailable until it is
-                            covered by the canonical explicit-review, awards,
-                            official-match, and recovery preflight. Save a draft
-                            here; do not publish around Tournament Closeout.
-                          </p>
+                          {!verified && active ? (
+                            <ConfirmAction
+                              triggerLabel="Review and publish medals"
+                              title={`Publish ${draw.name} medals?`}
+                              description={`Gold, silver and bronze in order — ${calculated?.map((row) => teamNameById(row.team_id)).join(", ")}. This makes the results public and leaves ratings unchanged.`}
+                              confirmLabel="Publish medals"
+                              confirmationText="PUBLISH TEAM PODIUM"
+                              disabled={busy || !stamp || !reason.trim() || !calculated}
+                              busy={busy}
+                              onConfirm={(confirmation) =>
+                                mutate(
+                                  `publish:${draw.id}:${stamp}`,
+                                  `${basePath}/draws/${encodeURIComponent(draw.id)}/podium`,
+                                  { expected_draw_updated_at: draw.updated_at, publish: true,
+                                    review_stamp: stamp, reason: reason.trim(), podium: calculated },
+                                  confirmation,
+                                  "Team results and medals published."
+                                )
+                              }
+                            />
+                          ) : null}
                         </div>
                       </article>
                     );
