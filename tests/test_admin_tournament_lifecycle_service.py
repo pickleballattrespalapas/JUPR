@@ -1181,3 +1181,33 @@ def test_lifecycle_operation_counts_dedupe_by_operation_key(monkeypatch) -> None
     assert lifecycle["counts"]["active_operations"] == 1
     assert lifecycle["counts"]["uncertain_operations"] == 1
     assert len(lifecycle["evidence"]["active_operations"]) == 1
+
+
+def test_reviewed_team_only_draw_can_complete_without_republishing_matches(monkeypatch):
+    tables, _ = _ready_tables(monkeypatch)
+    for key in ("tournament_games", "tournament_teams", "tournament_podium", "matches",
+                "player_badges", "admin_activity_log", "tournament_admin_operations"):
+        tables[key] = []
+    tables["tournament_event_options"] = [{"id": "team", "tournament_id": "tour-1", "enabled": True}]
+    tables["tournament_event_draws"] = [{
+        "id": "parent", "tournament_id": "tour-1", "event_option_id": "team",
+        "name": "Team division", "draw_kind": "TEAM_PARENT", "status": "published",
+    }]
+    proof = {"verified": True, "stamp": "reviewed", "awards": [
+        {"placement": n, "team_id": str(n)} for n in (1, 2, 3)
+    ]}
+
+    class Reviewed(FakeSupabase):
+        def rpc(self, name, params):
+            assert name == "admin_team_closeout_review" and params["p_draw_id"] == "parent"
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data=proof))
+
+    def review():
+        return build_admin_tournament_lifecycle(
+            Reviewed(tables), club_id="club", tournament_id="tour-1"
+        )["domain_readiness"]["completion"]
+
+    ready = review()
+    assert ready["ready"], ready["blockers"]
+    proof["verified"] = False
+    assert not review()["ready"]

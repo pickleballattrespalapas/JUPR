@@ -268,6 +268,7 @@ def apply_admin_tournament_status_action(
                 )
             },
             "draws": list(lifecycle.get("draws") or []),
+            "team_reviews": (lifecycle.get("evidence") or {}).get("team_reviews", {}),
             "warnings": list(lifecycle.get("warnings") or []),
         }
     else:

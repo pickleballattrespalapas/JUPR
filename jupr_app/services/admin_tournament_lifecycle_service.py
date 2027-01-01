@@ -1477,7 +1477,7 @@ def build_admin_tournament_lifecycle(
     ]
     active_primary_event_option_ids = {
         event_option_id
-        for row in primary_draws
+        for row in [*primary_draws, *active_team_parent_draws]
         for event_option_id in draw_source_event_option_ids(row)
     }
     enabled_event_options_without_draw = [
@@ -1521,12 +1521,24 @@ def build_admin_tournament_lifecycle(
         if _is_primary_draw(non_active):
             raise ValueError("This tournament draw is inactive and cannot enter closeout.")
 
+    team_reviews = {}
     for team_parent in active_team_parent_draws:
         team_parent_id = str(team_parent.get("id") or "")
+        if team_parent.get("status") == "published":
+            try:
+                proof = supabase.rpc("admin_team_closeout_review", {
+                    "p_club_id": str(club_id), "p_tournament_id": str(tournament_id),
+                    "p_draw_id": team_parent_id,
+                }).execute().data
+                if proof.get("verified") is True and proof.get("stamp") and len(proof["awards"]) == 3:
+                    team_reviews[team_parent_id] = proof
+                    continue
+            except Exception:
+                warnings.append("Could not verify the saved team publication review.")
         global_evidence_blockers.append(
             _blocker(
                 "TEAM_COMPETITION_CLOSEOUT_UNSUPPORTED",
-                "Four-player team competition closeout is blocked until its podium has canonical explicit review and exact award evidence.",
+                "Review and publish this division in Team Competition → Podium before closing the tournament.",
                 scope="draw",
                 draw_id=team_parent_id,
                 entity_type="tournament_event_draw",
@@ -2306,7 +2318,7 @@ def build_admin_tournament_lifecycle(
                     count=remaining,
                 )
             )
-    if not draw_models:
+    if not draw_models and not team_reviews:
         completion_blockers.append(
             _blocker("NO_ACTIVE_DRAWS", "A tournament with no participating draws cannot be completed.")
         )
@@ -2392,7 +2404,9 @@ def build_admin_tournament_lifecycle(
         phase = "archived"
     elif tournament_status == "COMPLETED":
         phase = "completed"
-    elif not draw_models:
+    elif active_team_parent_draws and len(team_reviews) < len(active_team_parent_draws):
+        phase = "closeout_in_progress"
+    elif not draw_models and not team_reviews:
         phase = "setup"
     elif total_open_games:
         phase = "live_in_progress" if total_finalized_games else "live_not_started"
@@ -2487,6 +2501,7 @@ def build_admin_tournament_lifecycle(
             "day_live_runs_available": day_live_runs_available,
             "players_available": players_available,
             "event_options_available": event_options_available,
+            "team_reviews": team_reviews,
             "active_team_parent_draw_ids": sorted(
                 str(row.get("id") or "")
                 for row in active_team_parent_draws
