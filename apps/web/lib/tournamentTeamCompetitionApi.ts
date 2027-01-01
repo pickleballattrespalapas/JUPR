@@ -125,6 +125,20 @@ export type PublicTeamTournamentIndex = {
   }>;
 };
 
+export type PublicTeamGame = {
+  game_code: "WOMENS" | "MENS" | "MIXED_1" | "MIXED_2" | "TIEBREAK";
+  match_format: "DOUBLES" | "SINGLES" | "SKINNY_RELAY" | "SINGLES_RELAY";
+  score_a: number;
+  score_b: number;
+  players_a?: Array<{ player_id: number; name: string }>;
+  players_b?: Array<{ player_id: number; name: string }>;
+  match_id?: number;
+};
+
+export type PublicTeamMatchup = Omit<TeamTournamentMatchup, "draw_id" | "event_option_id" | "version"> & {
+  games?: PublicTeamGame[];
+};
+
 export type PublicTeamTournamentResults = {
   club: Record<string, unknown>;
   tournament: {
@@ -146,7 +160,8 @@ export type PublicTeamTournamentResults = {
     }
   >;
   standings: Array<Record<string, unknown>>;
-  bracket: TeamTournamentMatchup[];
+  round_robin?: PublicTeamMatchup[];
+  bracket: PublicTeamMatchup[];
   podium: Array<{ placement: number; team_id: string; team_name: string }>;
 };
 

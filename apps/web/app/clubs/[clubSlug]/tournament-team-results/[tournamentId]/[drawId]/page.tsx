@@ -1,6 +1,7 @@
 import PublicTournamentSponsors from "@/components/PublicTournamentSponsors";
 import Link from "@/components/PublicClubLink";
-import { getPublicTeamTournamentResults } from "@/lib/tournamentTeamCompetitionApi";
+import { getPublicSiteShell } from "@/lib/clubSiteServer";
+import { getPublicTeamTournamentResults, type PublicTeamMatchup, type PublicTeamGame } from "@/lib/tournamentTeamCompetitionApi";
 import styles from "@/components/tournaments/TournamentTeamCompetition.module.css";
 
 type Props = {
@@ -44,6 +45,7 @@ function rosterSpotLabel(slot: string): string {
 function matchupTitle(matchup: { playoff_game_code?: string | null; round_number: number; slot_number: number }): string {
   const code = String(matchup.playoff_game_code || "").trim().toUpperCase();
   const labels: Record<string, string> = {
+    QUALIFIER: "Final qualifier",
     F: "Final",
     FINAL: "Final",
     B: "Bronze medal match",
@@ -58,13 +60,124 @@ function matchupTitle(matchup: { playoff_game_code?: string | null; round_number
   return labels[code] || `Round ${matchup.round_number} · Match ${matchup.slot_number}`;
 }
 
+function gameLabel(game: PublicTeamGame) {
+  switch (game.game_code) {
+    case "WOMENS": return "Women’s doubles";
+    case "MENS": return "Men’s doubles";
+    case "MIXED_1": return "Mixed doubles 1";
+    case "MIXED_2": return "Mixed doubles 2";
+    case "TIEBREAK":
+      if (game.match_format === "SINGLES_RELAY") return "Dream Breaker · Singles relay";
+      if (game.match_format === "SKINNY_RELAY") return "Relay tiebreak";
+      return "Singles tiebreak";
+  }
+}
+
+function GameSide({ team, players, points, won, clubSlug }: {
+  team: string;
+  players: PublicTeamGame["players_a"];
+  points: number;
+  won: boolean;
+  clubSlug: string;
+}) {
+  return (
+    <div className={styles.scoreLine}>
+      <span className={styles.lineup}>
+        <span className={players?.length ? styles.teamCaption : undefined}>{team}</span>
+        {players?.map(player => (
+          <Link key={player.player_id} href={`/clubs/${clubSlug}/players/${player.player_id}`} prefetch={false}>
+            {player.name}
+          </Link>
+        ))}
+      </span>
+      <span className={won ? styles.winningScore : styles.score}>{points}</span>
+    </div>
+  );
+}
+
+function MatchCard({ matchup, teamNames, clubSlug, showLinks }: {
+  matchup: PublicTeamMatchup;
+  teamNames: Map<string, string>;
+  clubSlug: string;
+  showLinks: boolean;
+}) {
+  const a = teamNames.get(matchup.team_a_id || "") || "TBD";
+  const b = teamNames.get(matchup.team_b_id || "") || "TBD";
+  const games = matchup.games ?? [];
+  const title = matchupTitle(matchup);
+  const status = matchupStatusLabel(matchup.status);
+  const finished = status === "Final";
+  const showTally = finished || status === "In progress" || status === "Tiebreak needed";
+  const summary = (
+    <>
+      <span className={styles.matchTop}>
+        <strong>{title}</strong>
+        <span className={styles.status}>{finished && title === "Final" ? "Completed" : status}</span>
+      </span>
+      {([a, b] as const).map((team, side) => {
+        const id = side ? matchup.team_b_id : matchup.team_a_id;
+        const won = finished && id && matchup.winner_team_id === id;
+        const tally = side ? matchup.team_b_game_wins : matchup.team_a_game_wins;
+        return (
+          <span key={side} className={styles.scoreLine}>
+            <span className={won ? styles.winner : undefined}>{team}{won && <span aria-label="Winner"> ✓</span>}</span>
+            <span className={won ? styles.winningScore : styles.score}>{showTally ? tally ?? "—" : "—"}</span>
+          </span>
+        );
+      })}
+    </>
+  );
+  if (!games.length) {
+    return <article className={styles.matchCard}><div className={styles.summary}>{summary}
+      {finished && <small className={styles.hint}>Individual game scores unavailable.</small>}
+    </div></article>;
+  }
+  const doubles = games.filter(game => game.match_format === "DOUBLES");
+  const hasBreaker = games.some(game => game.game_code === "TIEBREAK");
+  const scored = (side: "score_a" | "score_b") => doubles.reduce((sum, g) => sum + g[side], 0);
+  return (
+    <details className={styles.matchCard} id={`team-match-${matchup.id}`}>
+      <summary className={styles.summary}>
+        {summary}
+        <span className={styles.toggle}>
+          <span className={styles.whenClosed}>View {games.length} {games.length === 1 ? "game" : "games"}</span>
+          <span className={styles.whenOpen}>Hide games</span>
+          {hasBreaker && <span className={styles.tieLabel}>{games.some(g => g.match_format === "SINGLES_RELAY") ? "Dream Breaker" : "Tiebreak"}</span>}
+        </span>
+      </summary>
+      <ol className={styles.gameList}>
+        {games.map(game => (
+          <li key={game.game_code} className={game.game_code === "TIEBREAK" ? styles.decider : undefined}>
+            <div className={styles.matchTop}>
+              <strong>{gameLabel(game)}</strong>
+              {game.match_id && showLinks ? (
+                <Link prefetch={false} href={`/clubs/${clubSlug}/matches/${game.match_id}`}
+                  aria-label={`${title} · ${a} vs ${b} · ${gameLabel(game)} · Game details`}>Game details →</Link>
+              ) : null}
+            </div>
+            <GameSide clubSlug={clubSlug} team={a} players={game.players_a} points={game.score_a} won={game.score_a > game.score_b} />
+            <GameSide clubSlug={clubSlug} team={b} players={game.players_b} points={game.score_b} won={game.score_b > game.score_a} />
+            {game.match_format === "DOUBLES" && !game.players_a?.length && <small className={styles.hint}>Pairings unavailable</small>}
+          </li>
+        ))}
+      </ol>
+      {finished && doubles.length && games.length === (matchup.team_a_game_wins ?? 0) + (matchup.team_b_game_wins ?? 0) ? (
+        <div className={styles.totals}>
+          <strong>Doubles points</strong>
+          <span>{a} {scored("score_a")} · {b} {scored("score_b")}</span>
+        </div>
+      ) : null}
+    </details>
+  );
+}
+
 export default async function TournamentTeamResultsDetail(props: Props) {
   const params = await props.params;
-  const { data, error, status } = await getPublicTeamTournamentResults(
-    params.clubSlug,
-    params.tournamentId,
-    params.drawId
-  );
+  const [{ data, error, status }, site] = await Promise.all([
+    getPublicTeamTournamentResults(params.clubSlug, params.tournamentId, params.drawId),
+    getPublicSiteShell(params.clubSlug)
+  ]);
+  const showLinks = site?.document.page_visibility?.matches !== "private";
   const missing = status === 404;
   const finalWinner = data?.bracket.find(match =>
     ["F", "FINAL"].includes((match.playoff_game_code || "").trim().toUpperCase())
@@ -145,27 +258,26 @@ export default async function TournamentTeamResultsDetail(props: Props) {
           <section className={styles.card} style={{ marginTop: "1rem" }}>
             <h2>Playoff bracket</h2>
             {data.bracket.length ? (
-              <div className={styles.grid}>
-                {data.bracket.map((matchup) => (
-                  <article className={styles.slot} key={matchup.id}>
-                    <strong>
-                      {matchupTitle(matchup)}
-                    </strong>
-                    <p>
-                      {teamNames.get(String(matchup.team_a_id || "")) || "TBD"}{" "}
-                      {matchup.team_a_game_wins ?? "—"}
-                      <br />
-                      {teamNames.get(String(matchup.team_b_id || "")) || "TBD"}{" "}
-                      {matchup.team_b_game_wins ?? "—"}
-                    </p>
-                    <small>{matchupStatusLabel(matchup.status)}</small>
-                  </article>
+              <div className={styles.matchGrid}>
+                {data.bracket.map(matchup => (
+                  <MatchCard key={matchup.id} matchup={matchup} teamNames={teamNames} clubSlug={params.clubSlug} showLinks={showLinks} />
                 ))}
               </div>
             ) : (
               <p>The playoff bracket will appear when it’s ready.</p>
             )}
           </section>
+
+          {data.round_robin?.length ? (
+            <section className={styles.card} style={{ marginTop: "1rem" }}>
+              <h2>Round-robin matches</h2>
+              <div className={styles.matchGrid}>
+                {data.round_robin.map(matchup => (
+                  <MatchCard key={matchup.id} matchup={matchup} teamNames={teamNames} clubSlug={params.clubSlug} showLinks={showLinks} />
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <section className={styles.card} style={{ marginTop: "1rem" }}>
             <h2>Team rosters</h2>
