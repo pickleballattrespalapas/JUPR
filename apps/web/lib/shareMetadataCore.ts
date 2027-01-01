@@ -152,6 +152,14 @@ export async function resolveClubShare(input: {
   };
 
   if (section === "tournaments" || section.startsWith("tournament-")) {
+    if (section === "tournament-results") {
+      const tournamentId = query.get("tournament_id") || query.get("tournament");
+      if (!tournamentId) return base;
+      const data = await scopedRead(`${prefix}/tournament-results?${new URLSearchParams({ tournament_id: tournamentId })}`);
+      const event = record(data?.tournament);
+      if (event.id !== tournamentId || !event.name) return { ...base, noindex: true };
+      return detail(`${event.name} — Results`, `Follow standings, brackets and medal winners at ${name}.`);
+    }
     const slug = query.get("tournament") || query.get("registration_slug");
     const pathId = section === "tournaments" && parts[3] && !TABS[parts[3]] && !["past", "edit", "confirmation"].includes(parts[3]) ? parts[3] : null;
     const id = query.get("tournament_id") || pathId;
@@ -170,7 +178,7 @@ export async function resolveClubShare(input: {
     if (!event.id || !event.name || (id && event.id !== id) || (slug && settings.registration_slug !== slug)) return missing("Tournament");
     const sponsors = await scopedRead(`${prefix}/tournaments/${encodeURIComponent(String(event.id))}/sponsors`);
     const presenting = sponsors?.tournament_id === event.id ? rows(sponsors.sponsors).filter((s) => s.tier === "presenting").map((s) => plainText(s.name, 90)).filter(Boolean).join(" & ") : "";
-    const tab = TABS[pathId ? parts[4] : subpage] || (section === "tournament-registration" ? "Registration" : section === "tournament-roster" ? "Player Roster" : section === "tournament-results" ? "Results" : "");
+    const tab = TABS[pathId ? parts[4] : subpage] || (section === "tournament-registration" ? "Registration" : section === "tournament-roster" ? "Player Roster" : "");
     const title = `${event.name}${tab ? ` — ${tab}` : ""}`;
     const facts = [dateRange(event.start_date, event.end_date), plainText(settings.location_name || club.location, 100)].filter(Boolean).join(" · ");
     const action = tab === "Player Roster" ? "See who's playing." : tab === "Partner Board" ? "Find a tournament partner." : /Results|Draws/.test(tab) ? "Follow tournament draws and results." : data?.registration_open === true ? "Registration open. View events, partners, and tournament details." : "View tournament events, registration information, and results.";

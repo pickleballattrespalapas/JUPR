@@ -60,6 +60,13 @@ const responses = {
     assert.match(share.description, /Los Barriles/); assert.match(share.description, /Homes and Land of Baja/);
     assert.equal(share.siteName, 'Tres Palapas');
   });
+  await check('completed results do not rely on registration being available', async () => {
+    const route = `${prefix}/tournament-results?tournament_id=t1`;
+    const { share, calls } = await resolve('/tournament-results', 'tournament_id=t1&view=past', { [route]: { tournament: event } });
+    assert.deepEqual(calls, [route]);
+    assert.match(share.title, /Baja Classic 2026 — Results/);
+    assert.doesNotMatch((await resolve('/tournament-results', 'tournament_id=t1')).share.title, /unavailable/i);
+  });
   await check('existing ID and deep links remain supported', async () => {
     assert.equal((await resolve('/tournaments', 'tournament_id=t1', responses)).share.title, 'Baja Classic 2026 | Tres Palapas');
     assert.match((await resolve('/tournaments/t1/results', '', responses)).share.title, /Baja Classic 2026 — Results/);

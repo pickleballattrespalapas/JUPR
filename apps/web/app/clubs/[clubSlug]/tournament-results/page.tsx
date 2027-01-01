@@ -58,7 +58,7 @@ function gameStateLabel(state: string): string {
   return labels[normalized] || "Upcoming";
 }
 
-function drawDivisionLabel(draw: PublicTournamentDrawResult): string {
+function drawDivisionLabel(draw: Pick<PublicTournamentDrawResult, "event_family_label" | "division_name">): string {
   const family = String(draw.event_family_label || "").trim();
   const division = String(draw.division_name || "").trim();
   if (!family) return division;
@@ -429,9 +429,11 @@ function DrawResults({ draw }: { draw: PublicTournamentDrawResult }) {
   );
 }
 
-function CompletedDrawCard({ draw, href }: { draw: PublicTournamentDrawResult; href: string }) {
+type CompletedSummary = Pick<PublicTournamentDrawResult, "name" | "event_family_label" | "podium"> & { division_name?: string };
+
+function CompletedDrawCard({ draw, href }: { draw: CompletedSummary; href: string }) {
   const podium = [...draw.podium].sort((left, right) => (left.placement ?? 99) - (right.placement ?? 99));
-  const division = drawDivisionLabel(draw);
+  const division = drawDivisionLabel({ ...draw, division_name: draw.division_name || "" });
   return (
     <Link href={href} prefetch={false} className={styles.completedCard} aria-label={`View full results for ${draw.name}`}>
       <div>
@@ -520,9 +522,16 @@ export default async function TournamentResultsPage(props: Props) {
     || null;
   const completedDraws = data.draws.filter((draw) => draw.state === "COMPLETE");
   const upcomingDraws = data.draws.filter((draw) => draw.state === "SCHEDULED");
+  const teamDraws = data.team_draws ?? [];
+  const completedTeams = teamDraws.filter(draw => draw.state === "COMPLETE");
+  const liveTeams = teamDraws.filter(draw => draw.state === "LIVE");
+  const completedCount = completedDraws.length + completedTeams.length;
+  const liveCount = currentDraws.length + upcomingDraws.length + liveTeams.length;
+  const teamHref = (drawId: string) =>
+    `/clubs/${params.clubSlug}/tournament-team-results/${encodeURIComponent(data.tournament.id)}/${encodeURIComponent(drawId)}`;
   const selectedCompletedDraw = completedDraws.find((draw) => draw.public_draw_key === selectedDrawKey) || null;
   const resultsTab = selectedCompletedDraw || searchParams?.tab === "completed"
-    || (!searchParams?.tab && !currentDraws.length && !upcomingDraws.length && completedDraws.length)
+    || (!searchParams?.tab && !liveCount && completedCount)
     ? "completed"
     : "live";
   const resultsHref = (tab: "live" | "completed", publicDrawKey?: string) => {
@@ -557,10 +566,10 @@ export default async function TournamentResultsPage(props: Props) {
       />
       <nav aria-label="Result views" className={styles.tabs}>
         <Link href={resultsHref("live")} prefetch={false} scroll={false} className={styles.tab} aria-current={resultsTab === "live" ? "page" : undefined}>
-          Live &amp; upcoming <span className={styles.count}>{currentDraws.length + upcomingDraws.length}</span>
+          Live &amp; upcoming <span className={styles.count}>{liveCount}</span>
         </Link>
         <Link href={resultsHref("completed")} prefetch={false} scroll={false} className={styles.tab} aria-current={resultsTab === "completed" ? "page" : undefined}>
-          Completed <span className={styles.count}>{completedDraws.length}</span>
+          Completed <span className={styles.count}>{completedCount}</span>
         </Link>
       </nav>
       {resultsTab === "live" && currentDraws.length ? (
@@ -611,6 +620,19 @@ export default async function TournamentResultsPage(props: Props) {
           {selectedCurrentDraw ? <DrawResults draw={selectedCurrentDraw} /> : null}
         </section>
       ) : null}
+      {resultsTab === "live" && liveTeams.length > 0 ? (
+        <section aria-labelledby="team-draws-title">
+          <h2 id="team-draws-title">Team draws</h2>
+          <div className={styles.completedGrid}>
+            {liveTeams.map(draw => (
+              <Link key={draw.id} href={teamHref(draw.id)} prefetch={false} className={styles.completedCard}>
+                <h3 className={styles.drawTitle}>{draw.name}</h3>
+                <span className={styles.resultsLink}>View standings and bracket →</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      ) : null}
       {resultsTab === "completed" ? (
         <section aria-labelledby="completed-draws-title">
           {selectedCompletedDraw ? (
@@ -622,8 +644,9 @@ export default async function TournamentResultsPage(props: Props) {
           ) : (
             <>
               <h2 id="completed-draws-title">Completed draws</h2>
-              {completedDraws.length ? (
+              {completedCount ? (
                 <div className={styles.completedGrid}>
+                  {completedTeams.map(draw => <CompletedDrawCard key={draw.id} draw={draw} href={teamHref(draw.id)} />)}
                   {completedDraws.map((draw) => <CompletedDrawCard key={draw.public_draw_key} draw={draw} href={resultsHref("completed", draw.public_draw_key)} />)}
                 </div>
               ) : <p className={styles.emptyPodium}>No completed draws yet. Finished draws and their podiums will appear here.</p>}
@@ -637,10 +660,10 @@ export default async function TournamentResultsPage(props: Props) {
           {upcomingDraws.map((draw) => <DrawResults key={draw.public_draw_key} draw={draw} />)}
         </section>
       ) : null}
-      {resultsTab === "live" && completedDraws.length > 0 && !currentDraws.length && !upcomingDraws.length ? (
+      {resultsTab === "live" && completedCount > 0 && !liveCount ? (
         <p>All draws are complete. <Link href={resultsHref("completed")}>See completed draws and podiums.</Link></p>
       ) : null}
-      {!data.draws.length ? <article style={cardStyle}><h2 style={{ marginTop: 0 }}>No results yet</h2><p style={{ color: "#475569", marginBottom: 0 }}>Singles and doubles results will appear after organizers publish them.</p></article> : null}
+      {!liveCount && !completedCount && resultsTab === "live" ? <article style={cardStyle}><h2 style={{ marginTop: 0 }}>No results yet</h2><p style={{ color: "#475569", marginBottom: 0 }}>Results will appear after organizers publish them.</p></article> : null}
       <p><Link href={`/clubs/${params.clubSlug}/tournament-team-results`}>Four-player team results</Link></p>
       <PublicTournamentSponsors clubSlug={params.clubSlug} tournamentId={data.tournament.id} placement="footer" />
     </section>

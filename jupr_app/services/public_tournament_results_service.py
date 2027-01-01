@@ -10,6 +10,7 @@ from jupr_app.domain.tournament_registration_repo import (
     get_public_tournament_bundle,
     list_public_tournaments,
 )
+from jupr_app.domain.tournament_public_visibility import public_tournament_view
 from jupr_app.domain.tournament_public_references import (
     build_public_tournament_reference,
 )
@@ -278,7 +279,7 @@ def _public_standings(
 
 def _standard_draw_is_public(draw: dict[str, Any], event: dict[str, Any] | None) -> bool:
     return bool(event) and (
-        str(draw.get("draw_kind") or "").upper() != "TEAM_PARENT"
+        str(draw.get("draw_kind") or "").upper() not in {"TEAM_PARENT", "TEAM_RATING_CHILD"}
         and str(event.get("competition_format") or "STANDARD").upper() != "FOUR_PLAYER_TEAM"
         and str(draw.get("status") or "").strip().upper() not in {"CANCELLED", "CANCELED", "ARCHIVED", "DISABLED"}
     )
@@ -365,6 +366,98 @@ def player_podium_finishes(db, *, club_id: str, slug: str, tournament_id: str, p
     return finishes
 
 
+def _published_team_draw(draw: dict, event: dict) -> bool:
+    return bool(event) and (
+        draw.get("draw_kind") == "TEAM_PARENT"
+        and str(draw.get("status")).lower() == "published"
+        and event.get("enabled", True)
+        and str(event.get("status")).lower() not in {"cancelled", "canceled", "disabled", "archived"}
+    )
+
+
+def _team_draw_cards(db, tournament: dict, draws: list[dict], events: dict) -> list[dict]:
+    """Use the director's published placements. Never infer awards from the bracket."""
+    from jupr_app.services.public_tournament_team_service import _active_team
+
+    parents = [d for d in draws if _published_team_draw(d, events.get(str(d.get("event_option_id"))))]
+    if not parents:
+        return []
+    scope = (("tournament_id", str(tournament["id"])),)
+    teams = {(str(t["draw_id"]), str(t["id"])): t
+             for t in _rows(db, "tournament_four_player_teams", filters=scope)
+             if t.get("draw_id") and _active_team(t)}
+    podiums: dict[str, list[dict]] = {}
+    for row in _rows(db, "tournament_four_player_podium", filters=scope):
+        draw_id = str(row.get("draw_id"))
+        team = teams.get((draw_id, str(row.get("team_id"))))
+        place = row.get("placement")
+        if team and row.get("published_at") and place in MEDAL_LABELS:
+            podiums.setdefault(draw_id, []).append({
+                "placement": place, "medal": MEDAL_LABELS[place], "team_name": _text(team.get("name") or "Team"),
+            })
+    cards = []
+    for draw in parents:
+        draw_id = str(draw["id"])
+        event = events[str(draw["event_option_id"])]
+        podium = sorted(podiums.get(draw_id, []), key=lambda p: p["placement"])
+        cards.append({
+            "id": draw_id,
+            "name": _text(event.get("division_name") or event.get("label") or draw["name"]),
+            "event_family_label": _text(event.get("event_family_label") or "Four-player teams"),
+            "state": "COMPLETE" if podium or tournament.get("status") == "COMPLETED" else "LIVE",
+            "podium": podium,
+        })
+    return sorted(cards, key=lambda card: (card["name"], card["id"]))
+
+
+def player_team_results(db, *, club_id: str, player_id: int | str) -> dict[tuple[str, str], dict]:
+    """Read only this player's accepted teams. All divisions share the same two lookups."""
+    from jupr_app.services.public_tournament_team_service import _active_team
+
+    members = read_all_rows(lambda: db.table("tournament_four_player_team_members").select(
+        "id,tournament_id,event_option_id,team_id,"
+        "tournament:tournaments!inner(id,club_id,name,status,end_date,receipts:tournament_lifecycle_receipts(action)),"
+        "team:tournament_four_player_teams!inner(id,name,tournament_id,status,eligibility_state,event_option_id,"
+        "draw:tournament_event_draws!inner(id,tournament_id,event_option_id,draw_kind,status),"
+        "event:tournament_event_options!inner(id,tournament_id,division_name,event_family_label,label,enabled,status),"
+        "podium:tournament_four_player_podium(tournament_id,draw_id,placement,published_at))"
+    ).eq("player_id", player_id).eq("status", "ACCEPTED").eq("tournament.club_id", club_id))
+    if not members:
+        return {}
+    ids = sorted({str(m["tournament_id"]) for m in members})
+    settings = read_all_rows(lambda: db.table("tournament_registration_settings")
+                             .select("tournament_id,published_at:builder_draft_json->>published_at")
+                             .in_("tournament_id", ids), order="tournament_id")
+    published = {str(s["tournament_id"]): s["published_at"] for s in settings if s.get("published_at")}
+    results = {}
+    for member in members:
+        tournament, team = member["tournament"], member["team"]
+        draw, event = team["draw"], team["event"]
+        tid, did = str(tournament["id"]), str(draw["id"])
+        if (str(tournament["club_id"]) != club_id or not _active_team(team)
+                or not _published_team_draw(draw, event)
+                or any(str(r["tournament_id"]) != tid for r in (member, team, draw, event))
+                or any(r["event_option_id"] != event["id"] for r in (member, team, draw))):
+            continue
+        receipt = any(r.get("action") == "complete" for r in tournament.get("receipts", []))
+        if not public_tournament_view(tournament, {"builder_draft_json": {"published_at": published.get(tid)}},
+                                      completion_receipt=receipt):
+            continue
+        result = results[(tid, did)] = {}
+        for podium in team.get("podium", []):
+            place = podium.get("placement")
+            if (str(podium.get("tournament_id")) == tid and str(podium.get("draw_id")) == did
+                    and podium.get("published_at") and place in MEDAL_LABELS):
+                result.update({
+                    "badge_id": "podium", "title": MEDAL_LABELS[place], "context_type": "tournament",
+                    "context_label": _text(tournament["name"]), "placement": place,
+                    "earned_at": _json_safe(tournament.get("end_date") or podium["published_at"]),
+                    "recipient": _text(team["name"]), "division": _text(medal_division_label(event)),
+                })
+                break
+    return results
+
+
 def build_public_tournament_results(
     supabase: Any,
     *,
@@ -381,8 +474,9 @@ def build_public_tournament_results(
 
     event_by_id = {str(row.get("id") or ""): row for row in events}
     day_by_id = {str(row.get("id") or ""): row for row in days}
+    all_draws = _rows(supabase, "tournament_event_draws", filters=(("tournament_id", str(tournament_id)),))
     draws = [
-        row for row in _rows(supabase, "tournament_event_draws", filters=(("tournament_id", str(tournament_id)),))
+        row for row in all_draws
         if _standard_draw_is_public(row, event_by_id.get(str(row.get("event_option_id") or "")))
     ]
     teams = _rows(
@@ -655,6 +749,7 @@ def build_public_tournament_results(
 
     return {
         "tournament": _public_tournament(tournament, settings),
+        "team_draws": _team_draw_cards(supabase, tournament, all_draws, event_by_id),
         "draws": sorted(
             output_draws,
             key=lambda row: (

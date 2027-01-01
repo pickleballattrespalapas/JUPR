@@ -66,6 +66,10 @@ export default async function TournamentTeamResultsDetail(props: Props) {
     params.drawId
   );
   const missing = status === 404;
+  const finalWinner = data?.bracket.find(match =>
+    ["F", "FINAL"].includes((match.playoff_game_code || "").trim().toUpperCase())
+  )?.winner_team_id;
+  const gold = data?.podium.find(place => place.placement === 1)?.team_id;
   const teamNames = new Map(
     (data?.teams || []).map((team) => [team.id, team.name])
   );
@@ -76,7 +80,7 @@ export default async function TournamentTeamResultsDetail(props: Props) {
         Four-player team results
       </p>
       <PublicTournamentSponsors clubSlug={params.clubSlug} tournamentId={data?.tournament.id} placement="header" title={data?.tournament.name || (missing ? "Team results not found" : "Team tournament results")} />
-      {data?.draw.name ? <h2>{data.draw.name}</h2> : null}
+      {data?.draw.name ? <h2>{data.draw.division_name || data.draw.name}</h2> : null}
       {error ? (
         <p role="alert" style={{ color: "#b91c1c" }}>
           {missing
@@ -87,8 +91,27 @@ export default async function TournamentTeamResultsDetail(props: Props) {
 
       {data ? (
         <>
-          <section className={styles.card}>
-            <h2>Standings</h2>
+          <p><Link href={`/clubs/${params.clubSlug}/tournament-results?tournament_id=${encodeURIComponent(data.tournament.id)}`}>← All divisions</Link></p>
+          <section className={styles.card} style={{ marginTop: "1rem" }}>
+            <h2>Medalists</h2>
+            {gold && finalWinner && gold !== finalWinner ? (
+              <p>The tournament director awarded the medals shown here. The bracket records the matches as played.</p>
+            ) : null}
+            {data.podium.length ? (
+              <ol>
+                {data.podium.map((place) => (
+                  <li key={place.placement} value={place.placement}>
+                    <strong>{["", "Gold", "Silver", "Bronze"][place.placement]}</strong> · {place.team_name}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p>Medal winners will appear after the final matches.</p>
+            )}
+          </section>
+
+          <section className={styles.card} style={{ marginTop: "1rem" }}>
+            <h2>Round-robin standings</h2>
             {data.standings.length ? <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead>
@@ -141,21 +164,6 @@ export default async function TournamentTeamResultsDetail(props: Props) {
               </div>
             ) : (
               <p>The playoff bracket will appear when it’s ready.</p>
-            )}
-          </section>
-
-          <section className={styles.card} style={{ marginTop: "1rem" }}>
-            <h2>Medalists</h2>
-            {data.podium.length ? (
-              <ol>
-                {data.podium.map((place) => (
-                  <li key={place.placement}>
-                    <strong>{place.team_name}</strong>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p>Medal winners will appear after the final matches.</p>
             )}
           </section>
 
