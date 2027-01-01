@@ -438,3 +438,111 @@ def test_official_publish_runtime_gates_precede_database_client(
 
     assert response.status_code == 403
     assert opened == {"database": 0}
+
+
+def test_team_snapshot_uses_only_complete_eligible_director_awards():
+    tables = _ops_tables()
+    scope = {"tournament_id": "tournament-1", "event_option_id": "event-1"}
+    tables["tournament_event_options"] = [
+        {"id": "event-1", "tournament_id": "tournament-1", "team_playoff_format": "TOP_2_FINAL"}
+    ]
+    tables["tournament_event_draws"] = [
+        {**scope, "id": "parent", "draw_kind": "TEAM_PARENT"}
+    ]
+    tables["tournament_four_player_teams"] = [
+        {
+            **scope, "draw_id": "parent", "id": team_id, "name": team_id,
+            "status": "CONFIRMED", "eligibility_state": "NOT_REQUIRED",
+        }
+        for team_id in ("team-a", "team-b", "team-c")
+    ]
+    tables["tournament_team_matchups"] = [
+        {
+            **scope, "draw_id": "parent", "stage": "PLAYOFF", "playoff_game_code": "FINAL",
+            "status": "FINAL", "winner_team_id": "team-a", "loser_team_id": "team-b",
+        }
+    ]
+
+    def preview():
+        snapshot = get_admin_team_tournament_snapshot(
+            TrackingSupabase(tables), club_id="club-1", tournament_id="tournament-1"
+        )
+        return snapshot["calculated_podium_by_draw"]["parent"]
+
+    tables["tournament_four_player_podium"] = []
+    assert preview()[0] == {"placement": 1, "team_id": "team-a"}
+    ruling = [
+        {"placement": 1, "team_id": "team-c"},
+        {"placement": 2, "team_id": "team-b"},
+        {"placement": 3, "team_id": "team-a"},
+    ]
+    awards = [
+        {**place, "source": "DIRECTOR_AWARD", "tournament_id": "tournament-1", "draw_id": "parent"}
+        for place in reversed(ruling)
+    ]
+    tables["tournament_four_player_podium"] = awards
+    assert preview() == ruling
+    tables["tournament_four_player_podium"] = awards[:2]
+    assert preview() is None
+    tables["tournament_four_player_podium"] = awards
+    awards[0]["source"] = "CALCULATED"
+    assert preview() is None
+    awards[0]["source"] = "DIRECTOR_AWARD"
+    teams = tables["tournament_four_player_teams"]
+    teams[2]["event_option_id"] = "another-event"
+    assert preview() is None
+    teams[2]["event_option_id"] = "event-1"
+    teams[2]["status"] = "WITHDRAWN"
+    assert preview() is None
+
+    class UnavailableAwards(TrackingSupabase):
+        def table(self, name):
+            if name == "tournament_four_player_podium":
+                raise RuntimeError("temporarily unavailable")
+            return super().table(name)
+
+    teams[2]["status"] = "CONFIRMED"
+    snapshot = get_admin_team_tournament_snapshot(
+        UnavailableAwards(tables), club_id="club-1", tournament_id="tournament-1"
+    )
+    assert snapshot["calculated_podium_by_draw"]["parent"] is None
+    assert any("podium unavailable" in message for message in snapshot["warnings"])
+
+
+def test_explicit_team_review_requires_exact_official_games_and_stale_check(monkeypatch):
+    monkeypatch.setattr(team_service, "require_admin_team_tournament_runtime", lambda: None)
+    from jupr_app.services import admin_tournament_ops_service as ops
+
+    monkeypatch.setattr(ops, "require_admin_tournament_official_publish_runtime", lambda: None)
+    medals = [{"placement": i, "team_id": str(i)} for i in (1, 2, 3)]
+    state = {
+        "tournament": {"status": "ACTIVE"},
+        "draws": [{"id": "parent", "status": "draft", "review_stamp": "current"}],
+        "calculated_podium_by_draw": {"parent": medals}, "podium": [],
+        "matchups": [{"id": "match", "draw_id": "parent"}],
+        "games": [{"id": "game", "matchup_id": "match", "counts_for_rating": True}],
+        "game_publish_state": {"game": "RECONCILE_REQUIRED"},
+    }
+    monkeypatch.setattr(team_service, "get_admin_team_tournament_snapshot", lambda *a, **kw: state)
+    calls = []
+    monkeypatch.setattr(team_service, "_call_rpc", lambda client, name, args: calls.append((name, args)))
+
+    def submit(stamp):
+        team_service.replace_team_podium(
+            None, club_id="club", tournament_id="tour", draw_id="parent",
+            expected_draw_updated_at="2026-12-31T00:00:00Z", publish=True,
+            reason="Reviewed results", actor_email="director@example.invalid",
+            idempotency_key="review-team-closeout", podium=medals, review_stamp=stamp,
+        )
+
+    with pytest.raises(ValueError, match="STALE"):
+        submit("old")
+    with pytest.raises(ValueError, match="Reconcile"):
+        submit("current")
+    assert not calls
+    state["game_publish_state"]["game"] = "PUBLISHED"
+    submit("current")
+    assert len(calls) == 1
+    assert calls[0][0] == "admin_publish_reviewed_team_podium"
+    assert calls[0][1]["p_podium"] == medals
+    assert calls[0][1]["p_review_stamp"] == "current"

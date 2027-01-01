@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "profile": "tres-round-robin-hub-2026-10-20",
-  "repository_migration_content_sha256": "db1e1aff7cad8349501e7ccadfeda4369f81e78199d52c548ea0564d42067bc9",
+  "repository_migration_content_sha256": "2ea8a477cdc8a6ed4e6287496148a746c69d71c6326f80f51f3f8dbe97858301",
   "allow_additional_ledger_names": true,
   "allowed_duplicate_ledger_names": [
     "tournament_admin_operations"
@@ -187,7 +187,9 @@
     "interclub_organizer_managed",
     "managed_interclub_club_entries",
     "admin_manage_public_round_robins",
-    "tournament_scoped_player_resolution"
+    "tournament_scoped_player_resolution",
+    "preserve_director_team_podium",
+    "reviewed_team_closeout"
   ],
   "required_ledger_names": [
     "add_admin_activity_log",
@@ -288,6 +290,7 @@
     "player_activity_leaderboard_visibility",
     "player_game_activity_only",
     "player_public_aliases",
+    "preserve_director_team_podium",
     "program_badge_expansion",
     "program_badge_reconciliation_actor",
     "program_badge_round_robin_state",
@@ -308,6 +311,7 @@
     "replay_projection_nonretryable_conflicts",
     "restore_daily_player_inactivity",
     "restore_matches_soft_delete_contract",
+    "reviewed_team_closeout",
     "revoke_legacy_public_privileges",
     "round_robin_hub_atomic_operations",
     "round_robin_hub_participant_identities",

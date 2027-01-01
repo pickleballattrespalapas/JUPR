@@ -127,6 +127,7 @@ class ReconcileRequest(MutationBase):
 
 
 class PodiumRequest(MutationBase):
+    review_stamp: str = Field(default="", max_length=64)
     expected_draw_updated_at: str
     publish: bool = False
     reason: str = Field(default="", max_length=1000)
@@ -646,6 +647,7 @@ def install_admin_tournament_team_competition_routes(
                 actor_email=actor,
                 idempotency_key=payload.idempotency_key,
                 podium=payload.podium,
+                review_stamp=payload.review_stamp,
             )
         except Exception as exc:
             _handle(exc)
