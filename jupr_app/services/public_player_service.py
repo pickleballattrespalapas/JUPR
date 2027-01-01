@@ -16,6 +16,7 @@ import re
 from collections import defaultdict
 from datetime import date, datetime
 from functools import cache
+from urllib.parse import quote
 from typing import Any
 
 from jupr_app.services.public_league_visibility import league_is_public
@@ -544,7 +545,8 @@ def _tournament_medal_details(row, placement, finishes_for):
     return matches[0]["details"] if len(matches) == 1 else {}
 
 
-def _public_awards(supabase: Any, *, club_id: str, player_id: int | str, trophy_club_slug: str | None = None) -> dict[str, Any]:
+def _public_awards(supabase: Any, *, club_id: str, player_id: int | str,
+                   trophy_club_slug: str | None = None, team_results: dict | None = None) -> dict[str, Any]:
     @cache
     def finishes_for(tournament_id: str) -> list[dict]:
         from jupr_app.services.public_tournament_results_service import player_podium_finishes
@@ -614,6 +616,21 @@ def _public_awards(supabase: Any, *, club_id: str, player_id: int | str, trophy_
                     **details,
                 }
             )
+
+    # Team podiums are official independently of singles/doubles badge issuance.
+    for (tid, did), medal in (team_results or {}).items():
+        if not medal:
+            continue
+        if any(row.get("context_id") == f"{tid}:draw:{did}:podium:{medal['placement']}" for row in player_badges):
+            continue
+        trophy = dict(medal)
+        if trophy_club_slug:
+            trophy["results_href"] = (f"/clubs/{quote(trophy_club_slug, safe='')}/tournament-team-results/"
+                                      f"{quote(tid, safe='')}/{quote(did, safe='')}")
+        else:
+            trophy.pop("recipient")
+            trophy.pop("division")
+        trophies.append(trophy)
 
     from jupr_app.services.interclub_awards_service import player_interclub_awards
     interclub = player_interclub_awards(supabase, club_id=club_id, player_id=player_id)
@@ -1055,9 +1072,18 @@ def get_public_player_profile(
     name_by_id = _match_player_names(supabase, cid, matches)
     rating = _rating_projection(player, matches, player_id=player_id)
     points_by_match = {str(point.get("match_id")): point for point in rating["history"] if point.get("match_id") is not None}
+    from jupr_app.services.public_tournament_results_service import player_team_results
+    try:
+        team_results = player_team_results(supabase, club_id=cid, player_id=player_id)
+    except Exception:
+        logging.getLogger(__name__).warning("Team tournament results unavailable", exc_info=True)
+        team_results = {}
     public_matches: list[dict[str, Any]] = []
     for match in matches:
         projected = _public_match(match, name_by_id)
+        team_key = (str(match.get("tournament_id")), str(match.get("context_id")))
+        if match.get("context_type") == "tournament_draw" and team_key in team_results:
+            projected["team_results"] = {"tournament_id": team_key[0], "draw_id": team_key[1]}
         position = _player_position(match, player_id)
         point = points_by_match.get(str(match.get("id")), {})
         projected.update(
@@ -1091,7 +1117,8 @@ def get_public_player_profile(
         "rating_breakdowns": rating["formats"],
         "rating_history": rating["history"],
         "league_ratings": league_ratings,
-        "awards": _public_awards(supabase, club_id=cid, player_id=player_id, trophy_club_slug=trophy_club_slug),
+        "awards": _public_awards(supabase, club_id=cid, player_id=player_id, trophy_club_slug=trophy_club_slug,
+                                 team_results=team_results),
         "relationships": _relationship_rows(matches, player_id=player_id, name_by_id=name_by_id),
         "social": _social_projection(supabase, club_id=cid, player_id=player_id),
         "recent_matches": filtered_matches[:safe_recent_limit],

@@ -37,9 +37,10 @@ def test_admin_team_tournament_workspace_is_reachable_and_complete():
         "SAVE TEAM PODIUM",
     ):
         assert workflow in panel
-    assert "Team podium publication is unavailable" in panel
-    assert "PUBLISH TEAM PODIUM" not in panel
-    assert "publish: true" not in panel
+    assert 'confirmationText="PUBLISH TEAM PODIUM"' in panel
+    assert 'disabled={busy || !stamp || !reason.trim() || !calculated}' in panel
+    assert "publish: false" in panel and "publish: true" in panel
+    assert "review_stamp: stamp, reason: reason.trim(), podium: calculated" in panel
     assert "/admin/tournaments/ops/publish" in panel
     assert "useAdminSession" in panel
     assert "useAuthenticatedAutoLoad" in panel

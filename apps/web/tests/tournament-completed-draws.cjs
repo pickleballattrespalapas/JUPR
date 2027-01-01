@@ -9,11 +9,11 @@ const pagePath = path.resolve(__dirname, "../app/clubs/[clubSlug]/tournament-res
 const compiled = ts.transpileModule(fs.readFileSync(pagePath, "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true }
 }).outputText;
-let draws;
+let draws, team_draws;
 const mockData = () => ({
   club: { id: "test", slug: "test-club", name: "Test club" },
   tournament: { id: "test-tournament", name: "Summer Classic", status: "ACTIVE", settings: {} },
-  draws
+  draws, team_draws
 });
 const loaded = { exports: {} };
 new Function("require", "module", "exports", compiled)((name) => {
@@ -107,5 +107,26 @@ function hrefs(html) {
   assert.match(bracket, /Forfeit · Final winner/);
   draws = [];
   assert.match(await render(), /No results yet/);
+  team_draws = [3, 4, 5].map(n => ({
+    id: `team-${n}`, name: `Mixed ${n}.0`, state: "COMPLETE", event_family_label: "Team Tournament",
+    podium: [2, 3, 1].map(placement => ({placement, team_name: `Award ${n}-${placement}`}))
+  }));
+  const teamPage = await render({ view: "past" });
+  assert.match(teamPage, /Completed <span class="count">3<\/span>/);
+  assert.doesNotMatch(teamPage, /No results yet|No completed draws/);
+  assert.equal((teamPage.match(/class="completedCard"/g) || []).length, 3);
+  assert.ok(teamPage.indexOf("Award 3-1") < teamPage.indexOf("Award 3-2"));
+  for (const team of team_draws) {
+    assert.ok(hrefs(teamPage).includes(`/clubs/test-club/tournament-team-results/test-tournament/${team.id}`));
+  }
+  assert.match(await render({tab: "live"}), /All draws are complete/);
+  draws = [finished[0]];
+  assert.match(await render(), /Completed <span class="count">4<\/span>/);
+  team_draws[2].state = "LIVE";
+  team_draws[2].podium = [];
+  const liveTeam = await render();
+  assert.match(liveTeam, /View standings and bracket/);
+  assert.doesNotMatch(liveTeam, /Award 3-1|No results yet/);
+  assert.doesNotMatch(await render({ tab: "completed" }), /team-5/);
   console.log("Completed draw navigation, podium cards, tied medals, deep links, archive context, and empty states passed.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
